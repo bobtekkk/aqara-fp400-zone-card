@@ -7,6 +7,12 @@ To update, get the new card through HACS and copy the new `z2m/aqara-fp400.mjs` 
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-01
+
+### Fixed
+
+- **No more duplicate "Occupancy" sensors.** The converter used to add a bare "Occupancy" sensor for every sensor-zone endpoint, on top of the named `native_zone_N_occupancy` ones. With native zones on, each zone then showed up twice. Those bare copies are gone; the room's own occupancy sensor is unchanged, and the zones still report exactly as before. Thanks to [@satmandu](https://github.com/satmandu) for reporting it in [#25](https://github.com/bobtekkk/aqara-fp400-zone-card/issues/25). If Home Assistant still lists the old spare "Occupancy" entities as unavailable, delete them from the device page.
+
 ## [0.7.1] - 2026-12-01
 
 ### Fixed
@@ -167,7 +173,8 @@ Thanks to [@Mattieug](https://github.com/Mattieug) for #10 to #15.
 - Interference blocks, written to the sensor's own interference area.
 - Zigbee2MQTT converter (`z2m/aqara-fp400.mjs`): software zones, interference blocks, position tracking and the sensor's settings.
 
-[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.6.4...v0.7.0
 [0.6.4]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.6.3...v0.6.4

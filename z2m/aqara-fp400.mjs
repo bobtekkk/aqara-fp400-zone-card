@@ -1433,7 +1433,7 @@ export default {
     ota: true,
     description: 'Spatial multi-sensor (presence, illuminance and people count)',
     // The release version, shown on the device page. Zigbee2MQTT runs configure again once when it changes.
-    version: '0.7.1',
+    version: '0.7.2',
     // Numeric-name copies catch reports that arrive before the custom clusters are registered.
     fromZigbee: [softwareZoneHeartbeat, {...softwareZoneHeartbeat,cluster:"64523"}, fp400RoomPresence, fp400Tracking, fp400Motion,
         fp400ZoneSettingsReport, fp400ZoneAbsenceReport,
@@ -1532,7 +1532,10 @@ export default {
             endpoints: Object.fromEntries(Array.from({length: 10}, (_, i) => [String(i + 1), i + 1])),
         }),
         m.occupancy({endpointNames: ['1']}),
-        m.occupancy({endpointNames: ['3', '4', '5', '6', '7', '8', '9', '10'], reporting: false}),
+        // Zone endpoints 3-10 are not exposed as bare "Occupancy" sensors: native_zone_N_occupancy
+        // already reports each zone, and the raw per-endpoint copies only duplicated it (#25). The
+        // sensor's reports on those endpoints are still bound, configured and decoded for the native
+        // zones by fp400ReportingSlots and fp400NativeReport.
         m.identify(),
         m.illuminance({endpointNames: ['2'], reporting: false}),
         fp400ReportingSlots,

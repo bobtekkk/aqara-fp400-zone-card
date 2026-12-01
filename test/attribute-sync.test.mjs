@@ -25,8 +25,12 @@ test('all 20 captured 8A reports reach the prepared standard and native converte
         }
         assert.deepEqual(state, ordinary, `${capture.session} frame ${vector.frame}`);
         if (cluster === 'msOccupancySensing') {
-            assert.equal(state[`occupancy_${vector.endpoint}`], raw[8] === 1);
-            if (vector.endpoint >= 3) assert.equal(state[`native_zone_${vector.endpoint - 2}_occupancy`], raw[8] === 1);
+            if (vector.endpoint === 1) assert.equal(state.occupancy_1, raw[8] === 1);
+            else {
+                // Zone endpoints only report through native_zone_N_occupancy now; the bare occupancy_N copy is gone (#25).
+                assert.equal(state[`occupancy_${vector.endpoint}`], undefined);
+                assert.equal(state[`native_zone_${vector.endpoint - 2}_occupancy`], raw[8] === 1);
+            }
         } else if (cluster === 'aqaraFp400Radar') {
             if (vector.endpoint === 1) assert.equal(state.human_count, raw.readUInt16LE(8));
             else {assert.equal(state[`native_zone_${vector.endpoint - 2}_count`], raw.readUInt16LE(8)); assert.equal(state.human_count, undefined);}
