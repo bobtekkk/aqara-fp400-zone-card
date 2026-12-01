@@ -933,14 +933,19 @@ export function decodeTrackingFrame(data, firmware) {
     if (data.length < 10 || data[7] !== 0x4c) throw new Error('Unsupported tracking array');
     const reported = data.readUInt16LE(8);
     if (reported > 10 || data.length > 10 + 25 * reported) throw new Error('Invalid tracking frame');
-    const records = [], ids = new Set();
+    const byId = new Map();
+    let duplicates = 0;
     const tags = [[0,9],[1,0],[2,0x20],[4,0x29],[7,0x29],[10,0x29],[13,0x29],[16,0x21],[19,0x30],[21,0x30],[23,0x20]];
     for (let index = 0; index < reported; index++) {
         const r = data.subarray(10 + index * 25, 35 + index * 25);
         if (r.length < 16) break; // cut off before this target's movement
-        if (tags.some(([offset, tag]) => offset < r.length && r[offset] !== tag) || ids.has(r[3])) throw new Error('Invalid tracking record');
-        ids.add(r[3]);records.push(r);
+        if (tags.some(([offset, tag]) => offset < r.length && r[offset] !== tag)) throw new Error('Invalid tracking record');
+        // Firmware 0063 can repeat a target id in one otherwise valid frame; keep the fuller copy rather than rejecting the frame.
+        const prev = byId.get(r[3]);
+        if (prev) {duplicates++; if (r.length >= prev.length) byId.set(r[3], r);}
+        else byId.set(r[3], r);
     }
+    const records = [...byId.values()];
     // The version can be from before an update; a diagnostic above 1 cannot be a fall flag, so it shows the new layout.
     const points = firmware >= 60 || records.some(r => r.length >= 19 && r.readUInt16LE(17) > 1);
     const targets = records.map(r => {
@@ -952,7 +957,7 @@ export function decodeTrackingFrame(data, firmware) {
         if (r.length === 25) t.zone = r[24];
         return t;
     });
-    return {targets, reported};
+    return {targets, reported: reported - duplicates};
 }
 // Software zones use the observed x/y coordinates (approximately centimetres).
 // Geometry must be checked in the room. They never write native zone records.
@@ -1428,7 +1433,7 @@ export default {
     ota: true,
     description: 'Spatial multi-sensor (presence, illuminance and people count)',
     // The release version, shown on the device page. Zigbee2MQTT runs configure again once when it changes.
-    version: '0.7.0',
+    version: '0.7.1',
     // Numeric-name copies catch reports that arrive before the custom clusters are registered.
     fromZigbee: [softwareZoneHeartbeat, {...softwareZoneHeartbeat,cluster:"64523"}, fp400RoomPresence, fp400Tracking, fp400Motion,
         fp400ZoneSettingsReport, fp400ZoneAbsenceReport,

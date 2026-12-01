@@ -7,6 +7,12 @@ To update, get the new card through HACS and copy the new `z2m/aqara-fp400.mjs` 
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-01
+
+### Fixed
+
+- **Zones no longer blink to "unknown" on sensor firmware 0063.** Now and then the sensor sends the same person twice in a single position message. The converter used to throw the whole message away, so every zone went unknown for a moment and could trip an automation. It now ignores the repeat and keeps the message. Thanks to [@niceazis](https://github.com/niceazis) for the detailed report and fix in [#24](https://github.com/bobtekkk/aqara-fp400-zone-card/issues/24).
+
 ## [0.7.0] - 2026-11-24
 
 ### Fixed
@@ -161,7 +167,8 @@ Thanks to [@Mattieug](https://github.com/Mattieug) for #10 to #15.
 - Interference blocks, written to the sensor's own interference area.
 - Zigbee2MQTT converter (`z2m/aqara-fp400.mjs`): software zones, interference blocks, position tracking and the sensor's settings.
 
-[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.6.4...v0.7.0
 [0.6.4]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.6.2...v0.6.3

@@ -20,13 +20,21 @@ test('a report cut at 80 bytes keeps every position that arrived',()=>{
     const header=Buffer.from(truncated.subarray(0,22));
     assert.deepEqual(decodeTrackingFrame(header),{targets:[],reported:3},'a cut before any position decodes nothing, but says 3 were there');
 });
-test('incorrect tags, duplicates, oversized lists and overlong reports throw',()=>{
+test('incorrect tags, oversized lists and overlong reports throw',()=>{
     const cut=Buffer.from(truncated);cut[73]=0x28;assert.throws(()=>decodeTrackingFrame(cut),/record/,'a wrong tag in a cut record');
     const complete=Buffer.from(truncated.subarray(0,60));complete.writeUInt16LE(2,8);
     assert.throws(()=>decodeTrackingFrame(Buffer.concat([complete,Buffer.from([0])])),/Invalid tracking frame/);
-    complete[38]=0;assert.throws(()=>decodeTrackingFrame(complete));
-    complete[38]=1;complete[39]=0x20;assert.throws(()=>decodeTrackingFrame(complete));
+    complete[39]=0x20;assert.throws(()=>decodeTrackingFrame(complete),/record/,'a wrong tag in a complete record');
     const empty=Buffer.from('1c5f11758b00004c0b00','hex');assert.throws(()=>decodeTrackingFrame(empty));
+});
+test('firmware 0063 repeating a target id dedupes instead of rejecting the frame',()=>{
+    // Real capture (niceazis, issue #24): id 2 appears twice in one valid 85-byte frame, same position, differing only in tracking_state.
+    const frame=Buffer.from('1c5f112f8b00004c03000900200229270029480129180029000021f00a300030fe200009002000298bff294c01298a00290d0021d007300030fe20000900200229270029480129180029000021d007300030fe2000','hex');
+    const {targets,reported}=decodeTrackingFrame(frame,63);
+    assert.equal(reported,2,'the duplicate is subtracted so the frame is not read as partial');
+    assert.equal(targets.length,2);
+    assert.deepEqual(targets.map(t=>t.id),[2,0]);
+    assert.equal(targets[0].tracking_state,2000,'keeps the later copy of the repeated id');
 });
 test('unrelated events and ordinary reports are ignored',()=>{
     assert.equal(decodeTrackingFrame(Buffer.from('1c5f11758b030000','hex')),undefined);
