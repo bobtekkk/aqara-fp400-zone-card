@@ -147,3 +147,15 @@ test('missing optional native controls keep software mode and retain existing na
     c.zoneMode='native';c.dirty.add(1);c.sync();
     assert.equal(c.drafts[1].name,'Office');assert.equal(c.nativeEditable(1),false);assert.equal(c.freeId(),null);assert.match(c.message,/discard edits/);
 });
+test('native entities say "sensor" so they never share a name with a software zone, and old card names are renamed (#25)',async()=>{
+    const c=editor(),writes=[];c._hass.user.is_admin=true;c._hass.callWS=async data=>{writes.push([data.entity_id.split('_').slice(-1)[0],data.name]);};
+    c._hass.states['binary_sensor.fp_native_zone_1_occupancy']={attributes:{friendly_name:'Desk occupancy'}};
+    c._hass.states['text.fp_native_zone_1_config']={...c._hass.states['text.fp_native_zone_1_config'],attributes:{friendly_name:'FP Native zone 1 config'}};
+    c._hass.states['sensor.fp_native_zone_1_count']={attributes:{friendly_name:'Kitchen people'}};
+    await c.nameEntities(1,zone,zone);
+    assert.deepEqual(writes,[['occupancy','Desk sensor occupancy'],['config','Desk sensor zone configuration']],'a name typed by hand stays');
+    c._hass.states['binary_sensor.fp_native_zone_1_occupancy'].attributes.friendly_name='Desk sensor occupancy';writes.length=0;
+    await c.nameEntities(1,zone,zone);assert.deepEqual(writes,[['config','Desk sensor zone configuration']]);
+    writes.length=0;await c.nameEntities(1,null,zone);
+    assert.deepEqual(writes,[['occupancy',null]],'a deleted zone gives back only the names the card gave');
+});

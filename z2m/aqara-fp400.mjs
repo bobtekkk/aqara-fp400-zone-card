@@ -1143,7 +1143,7 @@ export async function fp400Poll(device) {
         if (restored.length) logger.info(`FP400 '${device.ieeeAddr}' lost settings (usually a power cut); put back: ${restored.join(', ')}`, NS);
     }
     await forgetStillTargets(device);
-    if (Object.keys(device.meta.fp400SoftwareZones ?? {}).length || device.meta.fp400ForgetStill) await subscribeTracking(device);
+    if (Object.keys(device.meta.fp400SoftwareZones ?? {}).length || device.meta.fp400ForgetStill) await keepTracking(device);
     if (Date.now()-(regionsReadAt.get(device.ieeeAddr) ?? 0) < 300000) return;
     await withDeviceLock(device, async () => {
         for (const id of Object.values(regionAttributes)) {
@@ -1180,6 +1180,19 @@ async function subscribeTracking(device, seconds=120) {
     const result=await device.getEndpoint(1).command('aqaraFp400Location','subscribeLocationData',{timeout:seconds},
         {...manufacturerOptions,disableDefaultResponse:false,disableResponse:false});
     if (result?.statusCode!==0) throw new Error(`Tracking subscription not acknowledged: ${JSON.stringify(result)}`);
+}
+// The poll renews the position stream every 10 s; a failed renewal used to show only in the debug log. Say once
+// when renewals start failing (positions stop within 2 minutes and zones then follow room presence) and when
+// they work again, so a frozen zone can be traced in the normal log.
+const trackingFailing=new Set();
+async function keepTracking(device) {
+    try {await subscribeTracking(device);}
+    catch(error) {
+        if (!trackingFailing.has(device.ieeeAddr)) logger.warning(`FP400 '${device.ieeeAddr}' did not accept the request for positions, retrying every 10 s: ${error.message}`, NS);
+        trackingFailing.add(device.ieeeAddr);
+        throw error;
+    }
+    if (trackingFailing.delete(device.ieeeAddr)) logger.info(`FP400 '${device.ieeeAddr}' accepts the request for positions again`, NS);
 }
 const softwareZoneControl={
     key:Array.from({length:8},(_,i)=>`software_zone_${i+1}_config`),
@@ -1433,7 +1446,7 @@ export default {
     ota: true,
     description: 'Spatial multi-sensor (presence, illuminance and people count)',
     // The release version, shown on the device page. Zigbee2MQTT runs configure again once when it changes.
-    version: '0.7.2',
+    version: '0.7.3',
     // Numeric-name copies catch reports that arrive before the custom clusters are registered.
     fromZigbee: [softwareZoneHeartbeat, {...softwareZoneHeartbeat,cluster:"64523"}, fp400RoomPresence, fp400Tracking, fp400Motion,
         fp400ZoneSettingsReport, fp400ZoneAbsenceReport,

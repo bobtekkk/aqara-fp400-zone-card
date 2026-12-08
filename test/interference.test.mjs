@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import definition, {worldToGrid, fp400Poll, polygonCells, gridStart} from '../z2m/aqara-fp400.mjs';
+import {logger} from 'zigbee-herdsman-converters/lib/logger';
 import {rectBits, clampBlock, polygonBits, opPoints, maskBits, gridStart as cardGridStart} from '../dist/fp400-zone-card.js';
 
 const gridBits = g => {const bits = []; for (let r = g.row_start; r <= g.row_end; r++) for (let c = g.column_start; c <= g.column_end; c++) bits.push(r * 16 + c); return bits;};
@@ -133,4 +134,18 @@ test('on the ceiling the grid is centred on the sensor, in the card and the conv
     await control('interference_zone_add').convertSet(null, 'interference_zone_add', JSON.stringify({x_min: -100, x_max: 0, y_min: -200, y_max: -100}), meta);
     const bits = []; for (let b = 0; b < 320; b++) if (mask[b >> 3] & (0x80 >> (b % 8))) bits.push(b);
     assert.deepEqual(bits, [6 * 16 + 8, 6 * 16 + 9, 7 * 16 + 8, 7 * 16 + 9]);
+});
+test('a failing position request is logged once as a warning, and once more when it works again', async () => {
+    const logs = [], saved = {warning: logger.warning, info: logger.info};
+    logger.warning = message => logs.push(['warning', message]); logger.info = message => logs.push(['info', message]);
+    let status = 1;
+    const device = {ieeeAddr: 'subscribe-test', meta: {fp400SoftwareZones: {1: {name: 'Desk'}}}, getEndpoint: () => ({
+        read: async (cluster, [id]) => ({[id]: [18, 19, 20].includes(id) ? Buffer.alloc(40) : 0}), command: async () => ({statusCode: status})})};
+    try {
+        for (let i = 0; i < 3; i++) await assert.rejects(() => fp400Poll(device), /not acknowledged/);
+        status = 0; await fp400Poll(device); await fp400Poll(device);
+    } finally {Object.assign(logger, saved);}
+    const subscription = logs.filter(([, message]) => /request for positions/.test(message));
+    assert.deepEqual(subscription.map(([level]) => level), ['warning', 'info']);
+    assert.match(subscription[0][1], /subscribe-test.*retrying every 10 s/);
 });

@@ -7,6 +7,16 @@ To update, get the new card through HACS and copy the new `z2m/aqara-fp400.mjs` 
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-08
+
+### Fixed
+
+- **Sensor zones and software zones no longer get the same entity names.** For admins, the card names a zone's entities after the zone. A new sensor zone and a new software zone are both called "Zone 1", so both got "Zone 1 occupancy" and you could only tell them apart by their order. Sensor-zone entities are now called "Zone 1 sensor occupancy", "Zone 1 sensor people" and "Zone 1 sensor zone configuration" (with your zone's name in place of "Zone 1"). Names the card gave before are updated the next time an admin opens the card in **Native** mode; names you typed yourself are never changed. Thanks to [@satmandu](https://github.com/satmandu) for reporting it in [#25](https://github.com/bobtekkk/aqara-fp400-zone-card/issues/25).
+
+### Changed
+
+- **The Zigbee2MQTT log now says when the sensor does not accept the request for positions.** Every 10 s the converter asks the sensor to keep sending positions. When that failed, it only showed in the debug log, and zones froze ("held") without a visible reason. Now the log shows one warning when it starts failing and one line when it works again. This helps with [#27](https://github.com/bobtekkk/aqara-fp400-zone-card/issues/27).
+
 ## [0.7.2] - 2026-12-01
 
 ### Fixed
@@ -173,7 +183,8 @@ Thanks to [@Mattieug](https://github.com/Mattieug) for #10 to #15.
 - Interference blocks, written to the sensor's own interference area.
 - Zigbee2MQTT converter (`z2m/aqara-fp400.mjs`): software zones, interference blocks, position tracking and the sensor's settings.
 
-[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.6.4...v0.7.0
