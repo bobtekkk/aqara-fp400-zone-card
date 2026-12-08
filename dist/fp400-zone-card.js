@@ -1,5 +1,5 @@
 /* Aqara FP400 zone card for Home Assistant + Zigbee2MQTT. https://github.com/bobtekkk/aqara-fp400-zone-card (MIT License) */
-const VERSION = '0.7.2';
+const VERSION = '0.7.3';
 const COLORS = ['#67e4b8','#9fa9ff','#f9bf73','#f28fad','#68cce8','#d6a0ef','#bddb79','#ff9d7a'];
 const LIMITS = {x_min:-400,x_max:400,y_min:-50,y_max:1000};
 // On the ceiling the sensor also sees behind itself (Aqara: about 5 × 6 m below it at 3 m), so the map goes all around it.
@@ -929,14 +929,17 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     confirm(id,expected,timeout){return this.waitUntil(()=>this.loaded.has(id)&&this.same(this.saved[id],expected),`Zone ${id} was not confirmed. Its unsaved edit is kept; check the connection and retry.`,timeout);}
     waitForMask(type,test,message,timeout){return this.waitUntil(()=>{const bits=maskBits(this.areaMask(type));return Boolean(bits&&test(bits));},message,timeout);}
     // Admins get entities named after the zone ("Desk occupancy"). Only default names and names the card gave
-    // change, never one typed by hand; a deleted zone gives the default names back.
+    // change, never one typed by hand; a deleted zone gives the default names back. Native entities say "sensor"
+    // ("Desk sensor occupancy"), so they never share a name with a software zone of the same name; names the
+    // card gave before 0.7.3 (without "sensor") still count as the card's own.
     async nameEntities(id,z,old){
         if(!this._hass.user?.is_admin||!this._hass.callWS)return;
         const namespace=this.native?'native':'software';
-        for(const [domain,suffix,label,device_class] of ENTITY_NAMES.filter(([,suffix])=>namespace==='software'||!['available','activity'].includes(suffix))){
+        for(const [domain,suffix,base,device_class] of ENTITY_NAMES.filter(([,suffix])=>namespace==='software'||!['available','activity'].includes(suffix))){
             const entity_id=this.entity(domain,`${namespace}_zone_${id}_${suffix}`),name=this._hass.states?.[entity_id]?.attributes?.friendly_name;
             if(name===undefined)continue;
-            const ours=Boolean(old)&&name===`${old.name} ${label}`,unnamed=new RegExp(`${namespace} zone ${id} ${suffix}$`,'i').test(name);
+            const label=namespace==='native'?`sensor ${base}`:base;
+            const ours=Boolean(old)&&(name===`${old.name} ${label}`||namespace==='native'&&name===`${old.name} ${base}`),unnamed=new RegExp(`${namespace} zone ${id} ${suffix}$`,'i').test(name);
             if(z?name===`${z.name} ${label}`||!(ours||unnamed):!ours)continue;
             try{await this._hass.callWS({type:'config/entity_registry/update',entity_id,name:z?`${z.name} ${label}`:null,...(z&&device_class?{device_class}:{})});}catch {/* A display-name restriction does not undo a confirmed zone. */}
         }
