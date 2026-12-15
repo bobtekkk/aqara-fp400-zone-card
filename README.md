@@ -158,7 +158,9 @@ payload, including values that Home Assistant has not discovered as entities.
 
 ### Native sensor zones
 
-The card opens in **Software** mode. Native zones are optional: enable **native_zones** in the FP400's Zigbee2MQTT device options first, then select **Native** to edit detection zones computed by the FP400 itself. The option is off by default, so software-only installations do not get the 40 native editor entities. Save or discard current edits before switching modes; switching does not copy or replace your zones.
+Native zones are optional: enable **native_zones** in the FP400's Zigbee2MQTT device options first, then click **Software zones** at the top of the card to switch to **Native zones**, the detection zones computed by the FP400 itself. The option is off by default, so software-only installations do not get the 40 native editor entities. Save or discard current edits before switching; switching does not copy or replace your zones.
+
+The card opens on the zones you used last in that browser. The first time, it opens on software zones, or on native zones if those are the only ones you use.
 
 Draw a new zone, then use **Paint / Erase** to adjust its 0.5 m cells and name it. **Save zones** sends only the changed IDs. A new zone stays **Saving** while its endpoint initializes (at least 20 seconds); it is confirmed by the next poll. Once saved, change **Empty delay** in the zone details or the existing `zone_N_absence_timeout` number entity. This setting applies immediately and is separate from geometry. Each zone retains its exact bitmap, including holes and separate groups of cells. Tick **Bed zone** to save a zone as a bed: Aqara's notes say firmware 0062 and later watches a bed more closely for someone asleep (not measured yet). If the sensor lists the zone with another type, the zone shows an error saying so. Native zones have their own `native_zone_N_occupancy` and `native_zone_N_count` entities; software entities and enter/leave actions keep their existing meaning.
 
@@ -178,7 +180,9 @@ When you save a software zone, Home Assistant gets a sensor named after it: a zo
 | `binary_sensor.<fp400>_software_zone_N_available` | Desk tracking available | The zone has a known state right now. |
 | `text.<fp400>_software_zone_N_config` | Desk zone configuration | The zone rectangle as JSON (what the card edits). |
 
-N is the zone's number, shown next to **Zone details** in the card. The entity ID never changes, so automations keep working when you rename or move a zone. The naming needs a Home Assistant admin; for other users the sensors keep their default names, like `<fp400> Software zone 1 occupancy`. Deleting a zone gives the sensors their default names back.
+N is the zone's number, shown next to **Zone details** in the card. The entity ID never changes, so automations keep working when you rename or move a zone. A native zone's sensors are named the same way with "sensor" in the name, like **Desk sensor occupancy**.
+
+A zone you have not named yet (it is still called **Zone 1**) keeps Home Assistant's own names, like **Software zone 1 occupancy** or **Native zone 1 occupancy**, so you can tell the two kinds apart. Deleting a zone gives those names back, and a name you typed in Home Assistant yourself always stays. The naming needs a Home Assistant admin; zones drawn by someone else are named the next time an admin opens the card.
 
 ### Events for automations
 

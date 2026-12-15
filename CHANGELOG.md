@@ -7,6 +7,19 @@ To update, get the new card through HACS and copy the new `z2m/aqara-fp400.mjs` 
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-15
+
+Only the card changed. The converter is the one from 0.7.3 with a new version number, so you can skip copying it.
+
+### Added
+
+- **The card opens on the zones you used last.** It used to start on software zones every time. Now your browser remembers whether you were on software or native zones. The first time, the card opens on native zones if those are the only ones you use. Thanks to [@OB73-gif](https://github.com/OB73-gif) for the idea ([#29](https://github.com/bobtekkk/aqara-fp400-zone-card/issues/29)).
+
+### Fixed
+
+- **Entity names follow your zones again on Home Assistant 2026.11 and later.** Since 2026.11, Home Assistant puts the sensor's own name in front of every entity name, and the card no longer recognised the names it had given. Renaming a zone left the old name on its entities, deleting one left its name behind, and the fix for duplicate names in 0.7.3 did nothing. The card now compares the plain names in Home Assistant's entity registry. Names that got stuck are put right the next time an admin opens the card; names you typed yourself stay.
+- **Zones you have not named keep Home Assistant's own names.** A software zone and a sensor zone that are both still called "Zone 1" now show up as "Software zone 1 occupancy" and "Native zone 1 occupancy". The card used to call both "Zone 1 occupancy". Entity IDs do not change. Thanks to [@satmandu](https://github.com/satmandu) for not letting go of it ([#25](https://github.com/bobtekkk/aqara-fp400-zone-card/issues/25)).
+
 ## [0.7.3] - 2026-12-08
 
 ### Fixed
@@ -183,7 +196,8 @@ Thanks to [@Mattieug](https://github.com/Mattieug) for #10 to #15.
 - Interference blocks, written to the sensor's own interference area.
 - Zigbee2MQTT converter (`z2m/aqara-fp400.mjs`): software zones, interference blocks, position tracking and the sensor's settings.
 
-[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.0...v0.7.1

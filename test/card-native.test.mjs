@@ -1,9 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {FP400ZoneCard,normalizeNativeZone,maskHex,maskBits,mapLimits} from '../dist/fp400-zone-card.js';
+import {entityRegistry} from './helpers/entity-registry.mjs';
 const zone={name:'Desk',mask_hex:maskHex(new Set([0,1,2,16,18,32,33,34]))};
 function editor(){
-    const c=Object.create(FP400ZoneCard.prototype);Object.assign(c,{zoneMode:'native',config:{device:'fp'},saved:{1:zone,2:'unmanaged',3:null},drafts:{1:{...zone,name:'Office'},2:'unmanaged',3:null},base:{1:zone},dirty:new Set([1]),loaded:new Set([1,2,3]),selected:1,saving:false,busy:{},pendingAreas:[],pendingClears:new Set(),overwriteNative:new Set(),render(){},notice(text){this.message=text;}});
+    const c=Object.create(FP400ZoneCard.prototype);Object.assign(c,{zoneMode:'native',modeChosen:true,config:{device:'fp'},saved:{1:zone,2:'unmanaged',3:null},drafts:{1:{...zone,name:'Office'},2:'unmanaged',3:null},base:{1:zone},dirty:new Set([1]),loaded:new Set([1,2,3]),selected:1,saving:false,busy:{},pendingAreas:[],pendingClears:new Set(),overwriteNative:new Set(),render(){},notice(text){this.message=text;}});
     const states={};c._hass={states,user:{is_admin:false},callService:async()=>{}};
     for(const [id,z] of Object.entries(c.saved)){states[`text.fp_native_zone_${id}_config`]={state:z===null?'clear':typeof z==='string'?z:JSON.stringify(z)};states[`sensor.fp_native_zone_${id}_status`]={state:'ready'};states[`number.fp_zone_${id}_absence_timeout`]={state:id==='1'?'10':'unknown',attributes:{min:0,max:300,step:1}};}
     return c;
@@ -69,11 +70,11 @@ test('native occupancy is independent of unavailable tracking and switching refu
 });
 
 test('changing the visible mode during asynchronous entity naming keeps native names scoped',async()=>{
-    const c=editor(),writes=[];c._hass.user.is_admin=true;
-    for(const namespace of ['native','software'])for(const [domain,suffix] of [['binary_sensor','occupancy'],['text','config'],['sensor','count']])c._hass.states[`${domain}.fp_${namespace}_zone_1_${suffix}`]={attributes:{friendly_name:`FP ${namespace} zone 1 ${suffix}`}};
-    c._hass.callWS=async data=>{writes.push(data);c.zoneMode='software';};
-    await c.nameEntities(1,zone,null);
-    assert.equal(writes.length,3);assert.ok(writes.every(w=>w.entity_id.includes('_native_zone_1_')));
+    const c=editor();c._hass.user.is_admin=true;
+    const r=entityRegistry(c._hass,Object.fromEntries(['native','software'].flatMap(kind=>[['binary_sensor','occupancy'],['text','config'],['sensor','count']].map(([domain,key])=>[`${domain}.fp_${kind}_zone_1_${key}`,null])))),ws=c._hass.callWS;
+    c._hass.callWS=async message=>{c.zoneMode='software';return ws(message);};
+    await c.nameEntities('native',{1:zone},{1:null});
+    assert.equal(r.updates.length,3);assert.ok(r.updates.every(u=>u.entity_id.includes('_native_zone_1_')));
 });
 
 test('late native confirmation resolves the draft when ready arrives after configuration',async()=>{
@@ -148,14 +149,32 @@ test('missing optional native controls keep software mode and retain existing na
     assert.equal(c.drafts[1].name,'Office');assert.equal(c.nativeEditable(1),false);assert.equal(c.freeId(),null);assert.match(c.message,/discard edits/);
 });
 test('native entities say "sensor" so they never share a name with a software zone, and old card names are renamed (#25)',async()=>{
-    const c=editor(),writes=[];c._hass.user.is_admin=true;c._hass.callWS=async data=>{writes.push([data.entity_id.split('_').slice(-1)[0],data.name]);};
-    c._hass.states['binary_sensor.fp_native_zone_1_occupancy']={attributes:{friendly_name:'Desk occupancy'}};
-    c._hass.states['text.fp_native_zone_1_config']={...c._hass.states['text.fp_native_zone_1_config'],attributes:{friendly_name:'FP Native zone 1 config'}};
-    c._hass.states['sensor.fp_native_zone_1_count']={attributes:{friendly_name:'Kitchen people'}};
-    await c.nameEntities(1,zone,zone);
-    assert.deepEqual(writes,[['occupancy','Desk sensor occupancy'],['config','Desk sensor zone configuration']],'a name typed by hand stays');
-    c._hass.states['binary_sensor.fp_native_zone_1_occupancy'].attributes.friendly_name='Desk sensor occupancy';writes.length=0;
-    await c.nameEntities(1,zone,zone);assert.deepEqual(writes,[['config','Desk sensor zone configuration']]);
-    writes.length=0;await c.nameEntities(1,null,zone);
-    assert.deepEqual(writes,[['occupancy',null]],'a deleted zone gives back only the names the card gave');
+    const c=editor(),id={occupancy:'binary_sensor.fp_native_zone_1_occupancy',count:'sensor.fp_native_zone_1_count',config:'text.fp_native_zone_1_config'};c._hass.user.is_admin=true;
+    const r=entityRegistry(c._hass,{[id.occupancy]:'Desk occupancy',[id.count]:'Kitchen people',[id.config]:null}),names=()=>Object.values(r.entries).map(e=>e.name);
+    await c.nameEntities('native',{1:zone});
+    assert.deepEqual(names(),['Desk sensor occupancy','Kitchen people','Desk sensor zone configuration'],'a name typed by hand stays');
+    r.updates.length=0;await c.nameEntities('native',{1:zone});assert.deepEqual(r.updates,[]);
+    await c.nameEntities('native',{1:null},{1:zone});
+    assert.deepEqual(names(),[null,'Kitchen people',null],'a deleted zone gives back only the names the card gave');
+});
+// The card in #25: both kinds of zones are still called "Zone 1", on Home Assistant 2026.12, and it opens on software zones.
+test('zones without a name of their own keep Home Assistant\'s names, for both kinds in one visit (#25)',async()=>{
+    const c=syncable(editor()),both=['software','native'];c.dirty.clear();c.zoneMode='software';c._hass.states={};c._hass.user.is_admin=true;
+    const given={};
+    for(const kind of both)for(let n=1;n<=8;n++)for(const [domain,key,label] of [['binary_sensor','occupancy','occupancy'],['sensor','count','people'],['text','config','zone configuration']])
+        given[`${domain}.fp_${kind}_zone_${n}_${key}`]=n===1?`Zone 1 ${label}`:null; // what 0.7.3 left behind
+    const r=entityRegistry(c._hass,given,{device:'Foyer FP400'});
+    for(let n=1;n<=8;n++){c._hass.states[`text.fp_software_zone_${n}_config`].state=n===1?JSON.stringify({name:'Zone 1',x_min:0,x_max:100,y_min:0,y_max:100}):'clear';c._hass.states[`text.fp_native_zone_${n}_config`].state=n===1?JSON.stringify({...zone,name:'Zone 1'}):n===2?'unmanaged':'clear';}
+    c.sync();c.sync();await new Promise(resolve=>setTimeout(resolve,20));
+    assert.deepEqual(both.map(kind=>r.friendly(`binary_sensor.fp_${kind}_zone_1_occupancy`)),['Foyer FP400 Software zone 1 occupancy','Foyer FP400 Native zone 1 occupancy']);
+    assert.deepEqual(Object.values(r.entries).filter(e=>e.name),[],'no "Zone 1 ..." is left');
+    assert.deepEqual(Object.values(r.entries).filter(e=>e.device_class).map(e=>e.entity_id),both.map(kind=>`binary_sensor.fp_${kind}_zone_1_occupancy`));
+    assert.equal(r.updates.length,6,'each name is changed once, and only where needed');
+});
+test('naming waits for the entity registry, which knows the entity IDs, and skips sensor zones of unknown shape',async()=>{
+    const c=syncable(editor()),named=[];c.dirty.clear();c._hass.entities={};c._hass.callWS=async()=>({});c.nameEntities=(kind,zones)=>{named.push([kind,Object.keys(zones)]);};
+    for(let n=3;n<=8;n++)publish(c,n,null);
+    assert.deepEqual(named,[]);
+    c.registryRead=true;c.sync();c.sync();
+    assert.deepEqual(named,[['native',['1','3','4','5','6','7','8']]],'once, and without software zones, which this sensor does not have here');
 });

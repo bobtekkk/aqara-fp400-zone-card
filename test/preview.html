@@ -6,6 +6,8 @@ import '../dist/fp400-zone-card.js';
 // registry (Home Assistant shares its entity registry) · renamed (zone 1's entity IDs renamed by HA, found via the registry)
 // held (no new positions; zones held by the sensor's own presence)
 // native (optional sensor-zone entities enabled) · native_delay=<ms> (new-zone finalization, default 20000)
+// nosoftware (no software zones are drawn) · oldnames (with admin and registry: zone 1 of both kinds is called "Zone 1",
+// and its entities have the names that card versions up to 0.7.3 gave them; window.__sim.friendly(key) is what HA 2026.11+ shows)
 // mqtt (an admin gets the dots over MQTT, with what converter 0.7 knows about each: a person moving at the desk and a
 // pet lying still; set window.__sim.targets to change them, sent on the next tick or by window.__sim.sendTargets())
 const params=new URLSearchParams(location.search),old=params.has('oldconv'),mqtt=params.has('mqtt');
@@ -26,6 +28,12 @@ if(params.has('native')){
 for(let i=1;i<=8;i++){set('text',`software_zone_${i}_config`,'clear');set('binary_sensor',`software_zone_${i}_occupancy`,'off');set('binary_sensor',`software_zone_${i}_available`,'on');if(!old){set('sensor',`software_zone_${i}_count`,'unknown');set('sensor',`software_zone_${i}_activity`,'unknown');}}
 set('text','software_zone_1_config',JSON.stringify({name:'Desk',x_min:-115,x_max:85,y_min:-19,y_max:131,absence_timeout:3}));
 set('text','software_zone_2_config',JSON.stringify({name:'Bed',x_min:-10,x_max:180,y_min:210,y_max:320,absence_timeout:3}));
+if(params.has('nosoftware'))for(const i of [1,2])set('text',`software_zone_${i}_config`,'clear');
+const names={}; // the names entities were given, by entity ID
+if(params.has('oldnames'))for(const kind of ['software','native'])for(const [domain,key,label] of [['binary_sensor','occupancy','occupancy'],['sensor','count','people'],['text','config','zone configuration']]){
+    const id=`${domain}.${device}_${kind}_zone_1_${key}`;if(!states[id])continue;
+    names[id]=`Zone 1 ${label}`;if(key==='config')states[id].state=JSON.stringify({...JSON.parse(states[id].state),name:'Zone 1'});
+}
 // Someone sitting at the desk, and a ghost (target 4, shown as 5) left of the bed. Over MQTT HA's tracking entities stay disabled.
 if(!mqtt){set('sensor','targets_xy','1:-25:82;4:-160:260');set('sensor','tracking_status','valid');}
 set('binary_sensor','software_zone_1_occupancy','on');if(!old){set('sensor','software_zone_1_count','1');set('sensor','software_zone_1_activity',mqtt?'moving':'still');set('text','remove_target','unknown');}
@@ -117,10 +125,12 @@ if(params.has('registry')||params.has('renamed')||params.has('renamedsettings'))
     hass.entities=Object.fromEntries(Object.keys(keyOf).map(id=>[id,{entity_id:id,platform:'mqtt',device_id:'fp400'}]));
     hass.callWS=async msg=>{
         sim.ws.push(msg.type);
+        if(msg.type==='config/entity_registry/update'&&hass.user.is_admin){if('name' in msg)names[msg.entity_id]=msg.name;return {};}
         if(msg.type!=='config/entity_registry/get_entries')throw new Error('Unauthorized');
-        return Object.fromEntries(msg.entity_ids.map(id=>[id,keyOf[id]?{entity_id:id,unique_id:`${ieee}_${keyOf[id]}_zigbee2mqtt`,device_id:'fp400',platform:'mqtt'}:null]));
+        return Object.fromEntries(msg.entity_ids.map(id=>[id,keyOf[id]?{entity_id:id,unique_id:`${ieee}_${keyOf[id]}_zigbee2mqtt`,device_id:'fp400',platform:'mqtt',name:names[id]??null}:null]));
     };
 }
+sim.friendly=key=>{const id=Object.keys(keyOf).find(id=>keyOf[id]===key);return `FP400 ${names[id]??(key[0].toUpperCase()+key.slice(1)).replaceAll('_',' ')}`;};
 if(params.has('held')){set('sensor','tracking_status','held');set('binary_sensor','software_zone_1_available','on');}
 // Live MQTT, like the converter's device topic: each frame has the dots, and with People only on the ones that are not people are ignored.
 if(mqtt)hass.connection={subscribeMessage:async(listener,{topic})=>{sim.topics.push(topic);sim.listener=listener;return ()=>{if(sim.listener===listener)sim.listener=null;};}};

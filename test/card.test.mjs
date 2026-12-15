@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeZone,rectangleFromPoints,moveRectangle,fitView,parseTargets,rectBits,draftMask,turn,rangeBox,opPoints,opBits,findDevice,FP400ZoneCard,mapLimits} from '../dist/fp400-zone-card.js';
+import {entityRegistry} from './helpers/entity-registry.mjs';
 const desk={name:'Desk',x_min:-115,x_max:85,y_min:-19,y_max:131,absence_timeout:3};
 test('grid drawing works in every drag direction and snaps to half metres',()=>{
  assert.deepEqual(rectangleFromPoints({x:114,y:174},{x:-112,y:21}),{x_min:-100,x_max:100,y_min:0,y_max:150});
@@ -66,7 +67,7 @@ test('invalid input never becomes a usable zone; user names remain data',()=>{
  assert.deepEqual(parseTargets('none'),[]);
 });
 function editor(){
- const c=Object.create(FP400ZoneCard.prototype);c.config={device:'0x54ef440000000001'};c.saved={1:desk,2:null};c.drafts={1:{...desk,name:'Desk revised'},2:null};c.base={1:{...desk}};c.dirty=new Set([1]);c.loaded=new Set([1,2]);c.saving=false;c.pendingAreas=[];c.pendingClears=new Set();c.overwriteNative=new Set();c.render=()=>{};c.notice=(text)=>{c.message=text;};c._hass={user:{is_admin:false},callService:async()=>{}};return c;
+ const c=Object.create(FP400ZoneCard.prototype);c.config={device:'0x54ef440000000001'};c.saved={1:desk,2:null};c.drafts={1:{...desk,name:'Desk revised'},2:null};c.base={1:{...desk}};c.dirty=new Set([1]);c.loaded=new Set([1,2]);c.saving=false;c.pendingAreas=[];c.pendingClears=new Set();c.overwriteNative=new Set();c.zoneMode='software';c.modeChosen=true;c.render=()=>{};c.notice=(text)=>{c.message=text;};c._hass={user:{is_admin:false},callService:async()=>{}};return c;
 }
 test('save sends only changed zones and waits for confirmed device state',async()=>{
  const c=editor(),sent=[];c._hass.callService=async(domain,service,data)=>{sent.push({domain,service,data});c.saved[1]=JSON.parse(data.value);};
@@ -121,18 +122,36 @@ test('the map preview applies a clear, paints and erases in order',()=>{
  assert.deepEqual([...draftMask(new Set([100]),true,[{op:'add',rect:r(350,400)}])],[0]);
  assert.deepEqual([...draftMask(null)],[]);
 });
-test('admins get zone entities named after the zone; names typed by hand are kept; deleting gives back only names the card gave',async()=>{
- const c=editor(),ws=[],id=s=>`0x54ef440000000001_software_zone_1_${s}`;
- c._hass.user.is_admin=true;c._hass.callWS=async m=>{ws.push(m);};
- c._hass.states={[`binary_sensor.${id('occupancy')}`]:{attributes:{friendly_name:'Desk occupancy'}},[`binary_sensor.${id('available')}`]:{attributes:{friendly_name:'My own name'}},
-  [`text.${id('config')}`]:{attributes:{friendly_name:'Desk zone configuration'}},[`sensor.${id('count')}`]:{attributes:{friendly_name:'x Software zone 1 count'}}};
- await c.nameEntities(1,{...desk,name:'Office'},desk);
- assert.deepEqual(ws.map(m=>[m.entity_id.split('.')[0]+'.'+m.entity_id.split('_').slice(-1)[0],m.name,m.device_class]),[['binary_sensor.occupancy','Office occupancy','occupancy'],['text.config','Office zone configuration',undefined],['sensor.count','Office people',undefined]],'"My own name" stays');
- ws.length=0;await c.nameEntities(1,desk,desk);
- assert.deepEqual(ws.map(m=>m.name),['Desk people'],'on load, only the still-default count is named; nothing else changes');
- ws.length=0;await c.nameEntities(1,null,desk);
- assert.deepEqual(ws.map(m=>[m.entity_id.split('_').slice(-1)[0],m.name]),[['occupancy',null],['config',null]],'only names the card set are reset; a missing entity (activity) is skipped');
- c._hass.user.is_admin=false;ws.length=0;await c.nameEntities(1,desk,null);assert.equal(ws.length,0);
+// Home Assistant 2026.11 puts the device's name in front of every friendly name; the card must not depend on either way.
+for(const deviceInFront of [false,true])test(`admins get zone entities named after the zone, names typed by hand stay (device name in front: ${deviceInFront})`,async()=>{
+ const c=editor(),id=(domain,key)=>`${domain}.0x54ef440000000001_software_zone_1_${key}`;c._hass.states={};c._hass.user.is_admin=true;
+ const office={...desk,name:'Office'},r=entityRegistry(c._hass,{[id('binary_sensor','occupancy')]:null,[id('binary_sensor','available')]:'My own name',[id('sensor','count')]:null,[id('text','config')]:null},{deviceInFront});
+ const names=()=>Object.values(r.entries).map(e=>e.name);
+ await c.nameEntities('software',{1:desk},{1:null});
+ assert.deepEqual(names(),['Desk occupancy','My own name','Desk people','Desk zone configuration'],'a new zone; a missing entity (activity) is skipped');
+ assert.equal(r.entries[id('binary_sensor','occupancy')].device_class,'occupancy');
+ r.updates.length=0;await c.nameEntities('software',{1:desk});assert.deepEqual(r.updates,[],'nothing to do on the next visit');
+ await c.nameEntities('software',{1:office},{1:desk});
+ assert.deepEqual(names(),['Office occupancy','My own name','Office people','Office zone configuration'],'a renamed zone');
+ await c.nameEntities('software',{1:null},{1:office});
+ assert.deepEqual(names(),[null,'My own name',null,null],'a deleted zone gives back only the names the card gave');
+ c._hass.user.is_admin=false;r.updates.length=0;await c.nameEntities('software',{1:desk},{1:null});assert.deepEqual(r.updates,[],'only admins may rename');
+});
+test('names that 0.7.3 and older could not change on Home Assistant 2026.11 are repaired on the next visit',async()=>{
+ const c=editor(),ids=n=>['binary_sensor occupancy','sensor count','text config'].map(v=>v.split(' ')).map(([d,k])=>`${d}.0x54ef440000000001_software_zone_${n}_${k}`);
+ c._hass.states={};c._hass.user.is_admin=true;
+ const given={1:'Zone 1',2:'Sofa',3:'Bed',4:'Desk'},r=entityRegistry(c._hass,Object.fromEntries([1,2,3,4].flatMap(n=>ids(n).map((id,i)=>[id,`${given[n]} ${['occupancy','people','zone configuration'][i]}`]))));
+ r.entries[ids(4)[0]].name='Coffee corner'; // typed by hand
+ // Zone 1 was renamed to Kitchen, zone 2 to TV, zone 3 was deleted, and zone 4 was deleted and drawn again as Door.
+ await c.nameEntities('software',{1:{...desk,name:'Kitchen'},2:{...desk,name:'TV'},3:null,4:{...desk,name:'Door'}});
+ assert.deepEqual([1,2,3,4].map(n=>ids(n).map(id=>r.entries[id].name)),[['Kitchen occupancy','Kitchen people','Kitchen zone configuration'],['TV occupancy','TV people','TV zone configuration'],[null,null,null],['Coffee corner','Door people','Door zone configuration']]);
+});
+test('naming keeps a device class that was chosen, and stops quietly when the registry cannot be read',async()=>{
+ const c=editor(),id='binary_sensor.0x54ef440000000001_software_zone_1_occupancy';c._hass.states={};c._hass.user.is_admin=true;
+ const r=entityRegistry(c._hass,{[id]:null});r.entries[id].device_class='motion';
+ await c.nameEntities('software',{1:desk});assert.deepEqual(r.updates,[{entity_id:id,name:'Desk occupancy'}]);
+ let calls=0;c._hass.callWS=async()=>{calls++;throw new Error('Unauthorized');};
+ await c.nameEntities('software',{1:{...desk,name:'Office'}},{1:desk});assert.equal(calls,1,'no name is changed blindly');
 });
 test('deletion uses clear; partial save preserves only the failed changes',async()=>{
  const c=editor();c.drafts[1]=null;c.drafts[2]={...desk,name:'Second'};c.base[2]=null;c.dirty.add(2);let calls=0;
