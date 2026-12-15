@@ -739,6 +739,45 @@ const scenarios = {
         check('NO7 discard permits returning to software zones',await btn(page,'zone-mode').textContent()==='Software zones'&&await page.locator('fp400-zone-card .zone-row[data-zone="1"] strong').textContent()==='Desk');
         noErrors('NO8',page);await page.close();
     },
+    async OM() { // issue #29: the card opens on the zones used last, or on native ones if only those are in use
+        const kind=page=>btn(page,'zone-mode').textContent(),first=page=>page.locator('fp400-zone-card .zone-row[data-zone="1"] strong').textContent();
+        const reload=async page=>{await page.reload();await page.waitForFunction(()=>document.querySelector('fp400-zone-card')?.loaded?.size===8);};
+        const page=await open('?native=1&registry=1&latency=100');
+        check('OM1 with both kinds in use, the first visit opens on software zones',await kind(page)==='Software zones'&&await first(page)==='Desk');
+        await slowClick(btn(page,'zone-mode'),page);
+        check('OM2 a click switches to native zones',await kind(page)==='Native zones'&&await first(page)==='Sensor desk');
+        await reload(page);
+        check('OM3 the next visit opens on native zones',await kind(page)==='Native zones'&&await first(page)==='Sensor desk');
+        check('OM4 with the native tools, and nothing unsaved',await btn(page,'save').isDisabled()&&await page.locator('fp400-zone-card #snap').isDisabled()&&await page.locator('fp400-zone-card #zones [data-map-zone="1"] rect').count()===8);
+        await slowClick(btn(page,'zone-mode'),page);await reload(page);
+        check('OM5 and after switching back, on software zones',await kind(page)==='Software zones'&&await first(page)==='Desk');
+        await slowClick(btn(page,'zone-mode'),page);
+        await page.goto(BASE+'?registry=1');await page.waitForFunction(()=>document.querySelector('fp400-zone-card')?.loaded?.size===8);
+        check('OM6 without native zones in Zigbee2MQTT it opens on software zones again',await kind(page)==='Software zones'&&await first(page)==='Desk'&&!/unavailable/.test((await st(page)).message),await st(page));
+        noErrors('OM7',page);await page.close();
+        const only=await open('?native=1&nosoftware=1&registry=1&latency=100');
+        check('OM8 with only native zones in use, the first visit opens on them',await kind(only)==='Native zones'&&await first(only)==='Sensor desk');
+        await slowClick(btn(only,'zone-mode'),only);
+        check('OM9 and software zones are still one click away',await kind(only)==='Software zones'&&/blank canvas/.test(await only.locator('fp400-zone-card #zone-list').textContent()));
+        await only.evaluate(()=>{const c=document.querySelector('fp400-zone-card');c.view={x:-400,y:-50,width:800,height:900};c.render();});
+        await btn(only,'draw').click();await drag(only,[-300,300],[-100,500]);
+        check('OM10 drawing the first software zone there works',await first(only)==='Zone 1'&&await btn(only,'zone-mode').isDisabled());
+        noErrors('OM11',only);await only.close();
+    },
+    async EN() { // issue #25: entity names on Home Assistant 2026.11 and later, which puts the device's name in front
+        const page=await open('?native=1&registry=1&admin=1&oldnames=1&latency=100');
+        const friendly=()=>page.evaluate(()=>['software','native'].map(kind=>window.__sim.friendly(`${kind}_zone_1_occupancy`)));
+        const named=async(...want)=>{for(let i=0;i<40;i++){if(JSON.stringify(await friendly())===JSON.stringify(want))return true;await page.waitForTimeout(50);}return false;};
+        check('EN1 zones still called "Zone 1" get Home Assistant\'s own names back, for both kinds in one visit',await named('FP400 Software zone 1 occupancy','FP400 Native zone 1 occupancy'),await friendly());
+        const rename=async to=>{await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();const name=page.locator('fp400-zone-card input[data-field="name"]');await name.fill(to);await name.press('Enter');await btn(page,'save').click();await waitIdle(page);};
+        await rename('Kitchen');check('EN2 naming a zone names its entities',await named('FP400 Kitchen occupancy','FP400 Native zone 1 occupancy'),await friendly());
+        await rename('Office');check('EN3 and renaming it renames them',await named('FP400 Office occupancy','FP400 Native zone 1 occupancy'),await friendly());
+        await btn(page,'zone-mode').click();await rename('Office');
+        check('EN4 a native zone of the same name stays apart',await named('FP400 Office occupancy','FP400 Office sensor occupancy'),await friendly());
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();await btn(page,'delete').click();await btn(page,'save').click();await waitIdle(page);
+        check('EN5 deleting it gives Home Assistant\'s own name back',await named('FP400 Office occupancy','FP400 Native zone 1 occupancy'),await friendly());
+        noErrors('EN6',page);await page.close();
+    },
     async NB() { // a sensor zone marked as a bed is saved with type bed and stays a bed
         const page=await open('?native=1&latency=100');await nativeMode(page);
         await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();

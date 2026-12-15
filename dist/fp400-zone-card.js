@@ -1,5 +1,5 @@
 /* Aqara FP400 zone card for Home Assistant + Zigbee2MQTT. https://github.com/bobtekkk/aqara-fp400-zone-card (MIT License) */
-const VERSION = '0.7.3';
+const VERSION = '0.7.4';
 const COLORS = ['#67e4b8','#9fa9ff','#f9bf73','#f28fad','#68cce8','#d6a0ef','#bddb79','#ff9d7a'];
 const LIMITS = {x_min:-400,x_max:400,y_min:-50,y_max:1000};
 // On the ceiling the sensor also sees behind itself (Aqara: about 5 × 6 m below it at 3 m), so the map goes all around it.
@@ -40,8 +40,9 @@ const SETTINGS = [
         ['number','map_rotation','Turn the map',{unit:'°',hint:'Sensor in a corner? Try 45 or -45 so the room looks square on the map.'}],
     ]],
 ];
-// What the card names a zone's entities in Home Assistant, e.g. "Desk occupancy".
-const ENTITY_NAMES = [['binary_sensor','occupancy','occupancy','occupancy'],['binary_sensor','available','tracking available'],['text','config','zone configuration'],['sensor','count','people'],['sensor','activity','activity']];
+// What the card names a zone's entities in Home Assistant, e.g. "Desk occupancy". The configuration is named last: its
+// name tells which zone name the others were given (nameEntities).
+const ENTITY_NAMES = [['binary_sensor','occupancy','occupancy','occupancy'],['binary_sensor','available','tracking available'],['sensor','count','people'],['sensor','activity','activity'],['text','config','zone configuration']];
 const escapeHTML = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone = value => value == null ? null : typeof value==='string' ? value : {...value};
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
@@ -245,7 +246,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.deviceNote=!missing?null:found.length===1
             ?`This card is set to device: ${wanted}, which Home Assistant doesn't have (was the sensor renamed?). Showing ${found[0].label} instead. Remove device: from the card, or change it.`
             :`This card is set to device: ${wanted}, which Home Assistant doesn't have (was the sensor renamed?). Change device: to one of: ${found.map(c=>c.label).join(', ')}.`;
-        if(before&&this.fp?.label!==before){this.saved={};this.drafts={};this.base={};this.dirty.clear();this.loaded.clear();this.overwriteNative.clear();this.firstFit=false;this.startedAt=null;}
+        if(before&&this.fp?.label!==before){this.saved={};this.drafts={};this.base={};this.dirty.clear();this.loaded.clear();this.overwriteNative.clear();this.firstFit=false;this.startedAt=null;this.modeChosen=false;this.named=null;}
         if(this.deviceNote)this.notice(this.deviceNote,'error');
     }
     // Read the entity registry whenever Home Assistant's entity list changes (a rename, a new device): it maps
@@ -259,10 +260,14 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             if(devices.size)registry=registryFp400s(await get(mqtt.filter(e=>devices.has(e.device_id)).map(e=>e.entity_id)));
         }catch{/* entity IDs are guessed from the usual names */}
         if(this.registryFor!==entities)return; // a newer read is under way
+        this.registryRead=true;
         this.registry=registry?.length?registry:null;this.resolvedAt=0;this.resolveDevice();this.watchedFor=null;
         if(this._hass)this.hass=this._hass;
     }
+    // Entities with changed IDs are only found once the registry was read.
+    get registryPending(){return Boolean(this._hass?.entities&&this._hass.callWS&&!this.registryRead);}
     get native(){return this.zoneMode==='native';}
+    get editing(){return Boolean(this.saving||this.drag||this.dirty.size||this.pendingAreas.length||this.pendingClears.size);}
     zoneKey(id,suffix){return `${this.native?'native':'software'}_zone_${id}_${suffix}`;}
     normalize(value){return this.native?normalizeNativeZone(value):normalizeZone(value);}
     same(a,b){return this.native?JSON.stringify(normalizeNativeZone(a))===JSON.stringify(normalizeNativeZone(b)):sameZone(a,b);}
@@ -276,11 +281,37 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         return Boolean(this.native&&z&&z!=='unmanaged'&&!this.saving&&this.nativeEditable(id)&&this.nativeStatus(id)==='ready'&&value!==undefined&&value!==''&&Number.isFinite(Number(value)));
     }
     switchZones(){
-        if(this.saving||this.drag||this.dirty.size||this.pendingAreas.length||this.pendingClears.size||(this.native&&this.nativeTimeoutBusy())){this.notice('Save or discard your changes before switching zone types.','error');return;}
+        if(this.editing||(this.native&&this.nativeTimeoutBusy())){this.notice('Save or discard your changes before switching zone types.','error');return;}
         if(!this.native&&!this.hasNativeControls()){this.notice('Enable native_zones in the FP400 device options in Zigbee2MQTT to use sensor zones.','error');return;}
-        this.zoneMode=this.native?'software':'native';this.saved={};this.drafts={};this.base={};this.loaded.clear();this.overwriteNative.clear();
-        this.selected=null;this.target=null;this.mode='select';this.firstFit=false;this.lastProblem=null;this.startedAt=null;this.watchedFor=null;
+        this.showZones(this.native?'software':'native');this.modeChosen=true;
+        try{localStorage.setItem(this.modeKey,this.zoneMode);}catch{/* not remembered */}
         this.sync();this.render();
+    }
+    showZones(mode){
+        this.zoneMode=mode;this.saved={};this.drafts={};this.base={};this.loaded.clear();this.overwriteNative.clear();
+        this.selected=null;this.target=null;this.mode='select';this.firstFit=false;this.lastProblem=null;this.startedAt=null;this.watchedFor=null;
+    }
+    get modeKey(){return `fp400-zone-card:${this.device}:zones`;}
+    // The card opens on the zones used last in this browser, or else on native zones if only those are in use (#29).
+    chooseMode(){
+        if(this.modeChosen)return;
+        if(!this.editing){
+            let last=null;try{last=localStorage.getItem(this.modeKey);}catch{/* nothing remembered */}
+            const software=this.savedZones('software'),native=this.savedZones('native'),used=zones=>Object.values(zones).some(z=>z&&z!=='unmanaged');
+            const mode=!this.hasNativeControls()?'software':['software','native'].includes(last)?last:software&&native&&used(native)&&!used(software)?'native':'software';
+            if(mode!==this.zoneMode)this.showZones(mode);
+        }
+        this.modeChosen=!this.registryPending&&Boolean(this.savedZones(this.zoneMode));
+    }
+    // The saved zones of one kind by number (null: none); undefined until all eight are known. An unreadable one is left out.
+    savedZones(kind){
+        const zones={};
+        for(let id=1;id<=8;id++){
+            const raw=this.state('text',`${kind}_zone_${id}_config`);
+            if([undefined,'unknown','unavailable'].includes(raw))return undefined;
+            try{zones[id]=kind==='native'?normalizeNativeZone(raw):normalizeZone(raw);}catch{/* sync() says so */}
+        }
+        return zones;
     }
     getCardSize(){return 12;}
     getGridOptions(){return {columns:'full',min_columns:12};}
@@ -404,6 +435,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.render();
     }
     sync(){
+        this.chooseMode();this.nameZones();
         let changed=false;this.startedAt??=Date.now();
         // The map turn is kept with the sensor (converter 0.3+), so every dashboard shows the room the same way.
         const mounting=this.state('select','installation_mode'),limits=mapLimits(mounting),gridY0=gridStart(mounting);
@@ -432,8 +464,6 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         }
         if(!this.firstFit && this.loaded.size===8){
             this.firstFit=true;this.lastProblem=null;this.view=fitView(this.mapPoints(),this.rotation,this.limits);this.selected=Number(Object.keys(this.drafts).find(id=>this.drafts[id]))||null;changed=true;this.notice(this.deviceNote??'All changes are saved.',this.deviceNote?'error':'');
-            // Zones saved before their entities existed (e.g. the people count) still get named after the zone.
-            for(const [id,z] of Object.entries(this.saved))if(z&&z!=='unmanaged')this.nameEntities(Number(id),z,z);
         }
         const areas=Object.keys(AREAS).map(t=>`${this.areaMask(t)}${this.areaReady(t)}${this.available('text',`${t}_zone_remove`)}`).join();
         if(areas!==this.lastAreas){this.lastAreas=areas;changed=true;}
@@ -897,7 +927,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.shadowRoot.querySelector('[data-action="discard"]').disabled=this.saving||!hasChanges;
         const switcher=this.shadowRoot.querySelector('[data-action="zone-mode"]');
         switcher.textContent=this.native?'Native zones':'Software zones';switcher.classList.toggle('active',this.native);
-        switcher.disabled=this.saving||nativeBusy||Boolean(this.drag)||this.dirty.size>0||areaChanges;
+        switcher.disabled=this.editing||nativeBusy;
         switcher.title=this.native?'Switch to software zones':this.hasNativeControls()?'Switch to native sensor zones':'Enable native_zones in Zigbee2MQTT to use sensor zones';
         this.shadowRoot.querySelector('#snap').disabled=this.native;
         this.shadowRoot.querySelector('#snap').value=String(this.native?50:this.snap);
@@ -928,26 +958,46 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     }
     confirm(id,expected,timeout){return this.waitUntil(()=>this.loaded.has(id)&&this.same(this.saved[id],expected),`Zone ${id} was not confirmed. Its unsaved edit is kept; check the connection and retry.`,timeout);}
     waitForMask(type,test,message,timeout){return this.waitUntil(()=>{const bits=maskBits(this.areaMask(type));return Boolean(bits&&test(bits));},message,timeout);}
-    // Admins get entities named after the zone ("Desk occupancy"). Only default names and names the card gave
-    // change, never one typed by hand; a deleted zone gives the default names back. Native entities say "sensor"
-    // ("Desk sensor occupancy"), so they never share a name with a software zone of the same name; names the
-    // card gave before 0.7.3 (without "sensor") still count as the card's own.
-    async nameEntities(id,z,old){
+    // Once per visit, for both kinds of zones: names for zones saved by someone who is not an admin or before an entity
+    // existed, and repairs of names that older versions left behind.
+    nameZones(){
+        if(this.registryPending)return;
+        for(const kind of ['software','native']){
+            const zones=this.named?.has(kind)?undefined:this.savedZones(kind);if(!zones)continue;
+            (this.named??=new Set()).add(kind);
+            for(const id of Object.keys(zones))if(zones[id]==='unmanaged')delete zones[id];
+            void this.nameEntities(kind,zones);
+        }
+    }
+    // Admins get entities named after the zone: "Desk occupancy", or "Desk sensor occupancy" for a native zone, so the two
+    // kinds never share a name. A zone still called "Zone 1" and an empty slot keep Home Assistant's own names, which say
+    // which kind they are ("Software zone 1 occupancy", #25). Only those and names the card gave change, never one typed by
+    // hand. The registry has the plain name: since Home Assistant 2026.11 the friendly name also starts with the device's.
+    async nameEntities(kind,zones,before=zones){
         if(!this._hass.user?.is_admin||!this._hass.callWS)return;
-        const namespace=this.native?'native':'software';
-        for(const [domain,suffix,base,device_class] of ENTITY_NAMES.filter(([,suffix])=>namespace==='software'||!['available','activity'].includes(suffix))){
-            const entity_id=this.entity(domain,`${namespace}_zone_${id}_${suffix}`),name=this._hass.states?.[entity_id]?.attributes?.friendly_name;
-            if(name===undefined)continue;
-            const label=namespace==='native'?`sensor ${base}`:base;
-            const ours=Boolean(old)&&(name===`${old.name} ${label}`||namespace==='native'&&name===`${old.name} ${base}`),unnamed=new RegExp(`${namespace} zone ${id} ${suffix}$`,'i').test(name);
-            if(z?name===`${z.name} ${label}`||!(ours||unnamed):!ours)continue;
-            try{await this._hass.callWS({type:'config/entity_registry/update',entity_id,name:z?`${z.name} ${label}`:null,...(z&&device_class?{device_class}:{})});}catch {/* A display-name restriction does not undo a confirmed zone. */}
+        const items=ENTITY_NAMES.filter(([,key])=>kind==='software'||!['available','activity'].includes(key));
+        const entity=(id,domain,key)=>this.entity(domain,`${kind}_zone_${id}_${key}`);
+        let entries;
+        try{entries=await this._hass.callWS({type:'config/entity_registry/get_entries',entity_ids:Object.keys(zones).flatMap(id=>items.map(([domain,key])=>entity(id,domain,key)))});}catch{return;}
+        for(const [id,z] of Object.entries(zones)){
+            const unnamed=`Zone ${id}`,given=/^(.+) zone configuration$/.exec(entries?.[entity(id,'text','config')]?.name??'')?.[1];
+            for(const [domain,key,label,device_class] of items){
+                const entity_id=entity(id,domain,key),entry=entries?.[entity_id];if(!entry)continue;
+                // Before 0.7.3 native names had no "sensor" in them.
+                const names=name=>kind==='native'?[`${name} sensor ${label}`,`${name} ${label}`]:[`${name} ${label}`];
+                if(entry.name&&![before[id]?.name,given,unnamed].some(name=>name&&names(name).includes(entry.name)))continue;
+                const name=z&&z.name!==unnamed?names(z.name)[0]:null,change={};
+                if(name!==(entry.name||null))change.name=name;
+                if(z&&device_class&&!entry.device_class&&!entry.original_device_class)change.device_class=device_class;
+                if(!Object.keys(change).length)continue;
+                try{await this._hass.callWS({type:'config/entity_registry/update',entity_id,...change});}catch{/* A display-name restriction does not undo a confirmed zone. */}
+            }
         }
     }
     async save(){
         if(this.native&&this.nativeTimeoutBusy()){this.notice('Wait for the sensor to confirm the zone empty delay.','error');return;}
         if(this.saving||(!this.dirty.size&&!this.pendingAreas.length&&!this.pendingClears.size))return;
-        const ids=[...this.dirty].sort(),completed=[];let areasDone=0;
+        const ids=[...this.dirty].sort(),completed=[],kind=this.zoneMode;let areasDone=0;
         try{
             const nativeValues={};
             for(const id of ids){
@@ -973,7 +1023,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
                 },`Native zone ${id} was not confirmed. Its unsaved edit is kept; check the connection and retry.`,45000);
                 else await this.confirm(id,z);
                 this.dirty.delete(id);delete this.base[id];this.overwriteNative.delete(id);completed.push(id);
-                await this.nameEntities(id,z,old);
+                await this.nameEntities(kind,{[id]:z},{[id]:old});
             }
             for(const type of Object.keys(AREAS)){
                 if(!this.pendingClears.has(type))continue;

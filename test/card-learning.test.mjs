@@ -5,7 +5,7 @@ import {FP400ZoneCard} from '../dist/fp400-zone-card.js';
 const before='2026-10-29T10:00:00.000Z', after='2026-10-29T10:00:10.000Z';
 function learner(){
     const c=Object.create(FP400ZoneCard.prototype);
-    c.config={device:'fp'}; c.loaded=new Set(); c.saved={}; c.drafts={}; c.dirty=new Set();
+    c.config={device:'fp'}; c.loaded=new Set(); c.saved={}; c.drafts={}; c.dirty=new Set(); c.modeChosen=true;
     c.shadowRoot={querySelector:()=>({contains:()=>false})};
     for(const key of ['renderList','renderInspector','renderMap','renderLive','renderButtons','renderSettings'])c[key]=()=>{};
     c._hass={states:{},callService:async()=>{}};c.notice=(text,type)=>{c.message=text;c.messageType=type;};
