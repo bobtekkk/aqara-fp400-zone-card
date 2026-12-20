@@ -810,6 +810,40 @@ const scenarios = {
         check('NB10 a converter without people_only (before 0.7) gets no Bed zone box, since it would drop the type',await old.locator('fp400-zone-card input[data-field="bed"]').count()===0&&await old.locator('fp400-zone-card input[data-field="name"]').count()===1);
         noErrors('NB11',old);await old.close();
     },
+    async LANG() { // issue #31: the card follows the Home Assistant language, and English stays the fallback
+        const page = await open('?lang=it&latency=50');
+        const look = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, q = s => r.querySelector(s).textContent; return {title: q('h1'), legend: q('.legend'), list: q('#zone-list'), settings: q('#settings'), areas: q('#inspector')}; });
+        let s = await st(page), v = await look();
+        check('LANG1 an Italian profile gets the card in Italian, although Home Assistant names the language only after the card is set up', v.title === 'Zone della stanza' && s.saveLabel === 'Salva zone' && s.drawLabel === '＋ Disegna zona' && /Posizioni in tempo reale/.test(v.legend), {v, s});
+        check('LANG2 the zone rows too', /Occupata · 1 persona, fermo/.test(v.list) && /Vuota/.test(v.list), v.list);
+        await btn(page, 'draw').click(); await drag(page, [100, 400], [250, 550]);
+        s = await st(page);
+        check('LANG3 drawing counts the unsaved zone in Italian', s.message === '1 zona con modifiche non salvate.', s);
+        await btn(page, 'save').click(); await waitIdle(page);
+        s = await st(page);
+        check('LANG4 and saving says so in Italian', s.message === 'Salvato. Le tue zone sono attive in Home Assistant.', s);
+        await btn(page, 'areas').click();
+        s = await st(page); v = await look();
+        check('LANG5 areas: buttons, names and help in Italian', s.areasLabel === '✕ Annulla aree' && /Punto da ignorare/.test(v.areas) && s.message.startsWith('Trascina sulla mappa per dipingere celle «punto da ignorare».'), {s, areas: v.areas});
+        await btn(page, 'areas').click();
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        v = await look();
+        check('LANG6 sensor settings in Italian', /IMPOSTAZIONI DEL SENSORE/.test(v.settings) && /RILEVAMENTO/.test(v.settings) && /Sensibilità/.test(v.settings) && /Montato a/.test(v.settings), v.settings.slice(0, 300));
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        // The profile language changes: the card is drawn again in English and keeps working.
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c._hass.locale.language = 'en-GB'; c.hass = {...c._hass}; });
+        s = await st(page); v = await look();
+        check('LANG7 switching the profile to English redraws the card in English', v.title === 'Room zones' && s.saveLabel === 'Save zones' && /Live target positions/.test(v.legend) && /Occupied · 1 person, still/.test(v.list), {v, s});
+        check('LANG8 the last message stays until the next one', s.message === 'Aree chiuse.', s.message);
+        await btn(page, 'draw').click(); await drag(page, [-350, 600], [-250, 700]);
+        s = await st(page);
+        check('LANG9 the redrawn card still draws and counts in English', s.message === '1 zone with unsaved changes.' && s.mode === 'select' && !s.saveDisabled, s);
+        await btn(page, 'discard').click();
+        noErrors('LANG10', page); await page.close();
+        const other = await open('?lang=xx');
+        check('LANG11 a language the card does not have shows English', await other.locator('fp400-zone-card h1').textContent() === 'Room zones');
+        noErrors('LANG12', other); await other.close();
+    },
 };
 
 for (const [name, run] of Object.entries(scenarios)) {

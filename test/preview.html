@@ -10,6 +10,7 @@ import '../dist/fp400-zone-card.js';
 // and its entities have the names that card versions up to 0.7.3 gave them; window.__sim.friendly(key) is what HA 2026.11+ shows)
 // mqtt (an admin gets the dots over MQTT, with what converter 0.7 knows about each: a person moving at the desk and a
 // pet lying still; set window.__sim.targets to change them, sent on the next tick or by window.__sim.sendTargets())
+// lang=<code> (the language of the Home Assistant profile, for example it; the card falls back to English)
 const params=new URLSearchParams(location.search),old=params.has('oldconv'),mqtt=params.has('mqtt');
 const device=params.get('prefix')??'0x54ef440000000001',card=document.querySelector('fp400-zone-card'),states={};
 if(params.has('phone'))document.querySelector('main').className='phone';
@@ -138,6 +139,7 @@ sim.sendTargets=()=>{
     const only=states[`switch.${device}_people_only`]?.state==='on',targets=sim.targets.map(t=>only&&t.type&&!['person','child'].includes(t.type)?{...t,ignored:true}:t);
     sim.listener?.({payload:JSON.stringify({targets_xy:targets.map(t=>`${t.id}:${t.x}:${t.y}`).join(';')||'none',tracking_targets:targets,tracking_status:'valid',tracking_last_update:new Date().toISOString()})});
 };
+if(params.has('lang'))hass.locale={language:params.get('lang')};
 card.setConfig(params.has('auto')?{}:{device:params.get('device')??device});
 function update(){if(params.has('offline'))set('sensor','tracking_last_update','unavailable');else if(!mqtt)set('sensor','tracking_last_update',params.has('held')?'2026-10-04T10:00:00.000Z':new Date().toISOString());card.hass={...hass};if(mqtt)sim.sendTargets();}
 update();setInterval(update,Number(params.get('tick')??3000));

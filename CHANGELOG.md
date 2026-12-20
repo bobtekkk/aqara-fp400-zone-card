@@ -7,6 +7,10 @@ To update, get the new card through HACS and copy the new `z2m/aqara-fp400.mjs` 
 
 ## [Unreleased]
 
+### Added
+
+- **The card speaks your language.** It follows the language of your Home Assistant profile. Italian is the first translation, and any line nobody has translated yet shows in English. Adding a language is one block of text; see [Languages](README.md#languages). Thanks to [@Adrien40](https://github.com/Adrien40) for the idea and for offering French ([#31](https://github.com/bobtekkk/aqara-fp400-zone-card/issues/31)).
+
 ## [0.7.4] - 2026-12-15
 
 Only the card changed. The converter is the one from 0.7.3 with a new version number, so you can skip copying it.
