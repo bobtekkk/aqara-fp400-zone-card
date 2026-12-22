@@ -125,6 +125,66 @@ async function nativeMode(page){
     await page.evaluate(()=>{const c=document.querySelector('fp400-zone-card');c.view={x:-400,y:-50,width:800,height:900};c.render();});
 }
 const scenarios = {
+    async EDIT1() { // audit card-logic-8: Esc in a Settings field only leaves that field; unsaved area edits stay
+        const page = await open();
+        await btn(page, 'areas').click();
+        await drag(page, [-300, 250], [-150, 400]);
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        await setting(page, 'installation_height').click(); await page.keyboard.press('End'); await page.keyboard.type('5');
+        await page.keyboard.press('Escape');
+        let s = await st(page);
+        check('EDIT1.1 Esc while typing in a number field keeps the unsaved area edit', s.pending.length === 1 && s.dashed === 1 && s.mode === 'areas' && !/removed/.test(s.message), s);
+        await page.keyboard.press('Backspace'); // the typing is undone, so leaving the field changes nothing
+        await setting(page, 'presence_sensitivity').focus(); await page.keyboard.press('Escape');
+        s = await st(page);
+        check('EDIT1.2 Esc in a select keeps it too', s.pending.length === 1 && s.mode === 'areas' && !/removed/.test(s.message), s);
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        await page.locator('fp400-zone-card svg.map').focus(); await page.keyboard.press('Escape');
+        s = await st(page);
+        check('EDIT1.3 Esc on the map still cancels the area edits', s.pending.length === 0 && s.mode === 'select' && /1 unsaved area edit removed/.test(s.message), s);
+        check('EDIT1.4 nothing was sent', (await calls(page)).length === 0 && (await sim(page)).calls.length === 0, await calls(page));
+        noErrors('EDIT1.5', page); await page.close();
+    },
+    async EDIT2() { // audit card-logic-9: a language change during a drag waits for the drag to end, so touch keeps working
+        const page = await open('?lang=en&latency=50', {hasTouch: true});
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
+        const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {drag: c.drag?.kind ?? null, title: c.shadowRoot.querySelector('h1').textContent, y: c.view.y}; });
+        const a = await screen(page, 300, 600); // empty grid, so a finger pans
+        await touch('touchStart', a.x, a.y); await touch('touchMove', a.x, a.y + 10);
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c._hass.locale.language = 'it'; c.hass = {...c._hass}; });
+        let v = await look();
+        check('EDIT2.1 the card waits for the drag to end before it redraws in the new language', v.drag === 'pan' && v.title === 'Room zones', v);
+        await touch('touchMove', 1400, 300); await touch('touchEnd'); // the finger lifts over the sidebar
+        v = await look();
+        check('EDIT2.2 lifting the finger outside the map ends the drag, and then the card is in Italian', v.drag === null && v.title === 'Zone della stanza', v);
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -400, y: -50, width: 800, height: 900}; c.render(); });
+        const before = -50;
+        await touch('touchStart', a.x, a.y); await touch('touchMove', a.x, a.y + 60); await touch('touchEnd');
+        v = await look();
+        check('EDIT2.3 a new one-finger pan still moves the map', v.drag === null && v.y !== before, {before, v});
+        noErrors('EDIT2.4', page); await page.close();
+    },
+    async EDIT3() { // audit card-security-3: a malformed live message is dropped; the card keeps drawing and stays responsive
+        const page = await open('?mqtt=1&latency=50&tick=600000'); // dots are sent only when this scenario says so
+        const dots = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {dots: r.querySelectorAll('#targets .target:not(.lost)').length, badge: r.querySelector('#live').textContent.trim()}; });
+        await page.waitForFunction(() => window.__sim.listener); await page.evaluate(() => window.__sim.sendTargets());
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').shadowRoot.querySelectorAll('#targets .target').length === 2);
+        await page.evaluate(() => { const bad = {toString: 0}; window.__sim.listener({payload: JSON.stringify({targets_xy: 5, tracking_targets: [{id: 1, type: bad}], tracking_status: 'valid', tracking_last_update: bad, interference_mask_hex: bad, edge_mask_hex: [1], learning_result_time: bad})}); });
+        await page.waitForTimeout(1300); // the live clock ticks at least once
+        check('EDIT3.1 a malformed message breaks nothing: no errors, no dots from it', page.errors.length === 0 && (await dots()).dots === 0, {errors: page.errors, ...(await dots())});
+        await page.evaluate(() => window.__sim.sendTargets());
+        let d = await dots();
+        check('EDIT3.2 the next good report draws the dots again', d.dots === 2 && d.badge === 'Live · 2 targets', d);
+        await page.evaluate(() => { const n = 20000; window.__sim.listener({payload: JSON.stringify({targets_xy: Array.from({length: n}, (_, i) => `${i}:0:${i % 900}`).join(';'), tracking_targets: Array.from({length: n}, (_, i) => ({id: i, moving: true})), tracking_status: 'valid', tracking_last_update: new Date().toISOString()})}); });
+        await page.waitForTimeout(1300);
+        d = await dots();
+        check('EDIT3.3 a huge target list is not drawn', d.dots <= 32, d);
+        await page.evaluate(() => window.__sim.sendTargets());
+        d = await dots();
+        check('EDIT3.4 and real dots come back after it', d.dots === 2, d);
+        noErrors('EDIT3.5', page); await page.close();
+    },
     async RENAMED() {
         for(const admin of [false,true]) {
             const page=await open(`?renamedsettings=1&latency=20${admin?'&admin=1':''}`);
