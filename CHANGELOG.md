@@ -7,6 +7,41 @@ To update, get the new card through HACS and copy the new `z2m/aqara-fp400.mjs` 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
+Both the card and the converter changed, so update both.
+
+### Added
+
+- **The card speaks your language.** It follows the language of your Home Assistant profile. Italian is the first translation, and any line nobody has translated yet shows in English. Adding a language is one block of text; see [Languages](README.md#languages). Thanks to [@Adrien40](https://github.com/Adrien40) for the idea and for offering French ([#31](https://github.com/bobtekkk/aqara-fp400-zone-card/issues/31)).
+
+### Fixed
+
+The card:
+
+- **The card opens the sensor you named.** With `device: office`, a sensor called `office_desk` could be shown and changed instead, when it was paired first. The card now looks for an exact match first.
+- **Custom MQTT base topics and two Zigbee2MQTT instances work.** The card expected the base topic `zigbee2mqtt`. It now finds the FP400 on any base topic, and gets live dots from that sensor's own topic, so a card never mixes up sensors from two Zigbee2MQTT instances. `mqtt_base_topic` is now only needed to override this.
+- **Renamed switch entities are found again.** That covers the switches in Settings, **Zones count only people** and the **Bed zone** box.
+- **A zone configuration turned off in Home Assistant no longer stops the card.** The card leaves that zone out and says which entity is off. Turning off zone 1's configuration no longer makes the card say there is no FP400.
+- **Ceiling sensors with a converter older than 0.7:** **Areas** now says it needs the newer converter, instead of writing cells 5 m away from where they were drawn.
+- **Live dots no longer need the browser's clock to match the clock of the Zigbee2MQTT machine.**
+- **Esc in a Settings field no longer throws away your unsaved area edits.**
+- **Smaller editing fixes.** Resizing a zone that lies outside the map no longer makes it vanish. A save that Zigbee2MQTT confirms late no longer turns your next edit into a false "changed elsewhere". A zone outside the map can be renamed again. Area edits that a mounting change pushed off the grid are reported at Save, instead of a false "Saved". A broken or huge live MQTT message no longer breaks the card.
+
+The converter:
+
+- **Software zones can be saved while the sensor doesn't answer the request for positions.** Saving, renaming or deleting a zone failed until the sensor answered, although the zone is only stored in Zigbee2MQTT. Now the zone is saved straight away, and the converter keeps asking for positions every 10 s.
+- **Forget still dots no longer forgets people who are walking.** On Ember coordinators the sensor's report is cut after 3 targets, and a 4th person who never appeared in it was counted as standing still. After being forgotten, zones could stay occupied.
+- **The 5-minute power-cut check keeps running while the sensor refuses positions.**
+- **Read settings from the sensor reads everything, even when one part fails,** and then reports the failure.
+- **A "no value" reply from the sensor is no longer kept and written back as 0.** A copy saved by 0.7.4 is dropped.
+- **Removing a sensor zone also forgets its saved sensitivity,** so a later zone with the same number keeps its own.
+- **Saving the converter in Zigbee2MQTT's converter editor no longer leaves the old copy running** in the background.
+
+### Changed
+
+- **README:** how to use zone events with Zigbee2MQTT's default settings, and the card example no longer sets `mqtt_base_topic`.
+
 ## [0.7.4] - 2026-12-15
 
 Only the card changed. The converter is the one from 0.7.3 with a new version number, so you can skip copying it.

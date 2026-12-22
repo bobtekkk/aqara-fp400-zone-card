@@ -79,7 +79,6 @@ Or in YAML:
 ```yaml
 type: custom:fp400-zone-card
 device: living_room_fp400 # optional
-mqtt_base_topic: zigbee2mqtt # optional
 mqtt_friendly_name: living_room_fp400 # optional topic override
 ```
 
@@ -105,8 +104,10 @@ Lovelace. The card uses the Zigbee2MQTT discovery name from `hass.devices[device
 to find the device topic. Renaming the device *within HA* does not change that name.
 No subscription to the potentially huge `zigbee2mqtt/bridge/devices` list is needed.
 If Zigbee2MQTT uses an HA discovery name different from its MQTT friendly name,
-set `mqtt_friendly_name` explicitly in the card YAML. Use `mqtt_base_topic` if
-Zigbee2MQTT is configured with a custom MQTT base topic.
+set `mqtt_friendly_name` explicitly in the card YAML. The card reads Zigbee2MQTT's
+MQTT base topic from the sensor's unique IDs, so a custom base topic or a second
+Zigbee2MQTT instance needs no setting. Leave `mqtt_base_topic` out unless you need
+to override the base topic the card found.
 
 **Non-admin dashboard users:** Ordinary zone automations, configuration controls
 and the Areas editor continue to work with their enabled HA entities. To show
@@ -186,7 +187,7 @@ A zone you have not named yet (it is still called **Zone 1**) keeps Home Assista
 
 ### Events for automations
 
-The FP400's action entity (`event.<fp400>_action`, plus a device trigger in the automation editor) fires:
+The FP400 sends these events as its `action`:
 
 | Event | When |
 |---|---|
@@ -195,6 +196,18 @@ The FP400's action entity (`event.<fp400>_action`, plus a device trigger in the 
 | `approach` / `away` | Someone comes close to the sensor or walks away (distance set by **Approach distance**). |
 | `left_in`, `left_out`, `right_in`, `right_out` | Sideways movement, when **Movement events** is set to **Left and right**. |
 
+With Zigbee2MQTT's default settings, use them as a device trigger: in the automation editor, add a trigger, choose **Device** and pick the FP400. An event joins that list the first time it happens, so walk into and out of a new zone once before you look for it. An **MQTT** trigger works from the start: topic `zigbee2mqtt/<FP400 name>/action` (your base topic and the sensor's name in Zigbee2MQTT), payload `software_zone_1_enter`.
+
+If you turn on **Home Assistant experimental event entities** in Zigbee2MQTT's settings (`homeassistant.experimental_event_entities`), the events also arrive on an `event.<fp400>_action` entity.
+
+## Languages
+
+The card follows the language of your Home Assistant profile. It speaks English and Italian. Any other language shows in English until someone translates it.
+
+Adding a language takes one block of text. In `dist/fp400-zone-card.js`, find `TRANSLATIONS` near the end of the file. Copy the `it` block and name the copy with Home Assistant's language code (for example `fr` or `pt-BR`). Then translate the right-hand side of each line. Keep the `{name}` parts and any `<b>` or `<br>` exactly as they are. A line you skip shows in English. `npm test` checks your lines and lists the ones still missing, and `test/preview.html?lang=fr` shows the card in your language. Then open a pull request.
+
+The names the card gives your zone entities, like "Desk occupancy", stay in English.
+
 ## Good to know
 
 - Positions are in centimetres from the sensor: x is left/right, y is the distance in front of it. Walk along a new zone's edges once to check it.
@@ -202,7 +215,7 @@ The FP400's action entity (`event.<fp400>_action`, plus a device trigger in the 
 - Areas are 0.5 m cells written to the sensor's own memory, like the Aqara app does. Their left/right orientation follows the check against the device made by [RAR/ha-aqara-fp400](https://github.com/RAR/ha-aqara-fp400). If an ignore spot does not hide a ghost, please open an issue.
 - Painting **Outside room** cells replaces the converter's simple `detection_depth` setting (which cuts the room off at one distance); clear them to use it again.
 - The converter re-reads the areas every 5 minutes, so the card also shows changes made elsewhere.
-- Ember (EZSP) coordinators, like the Sonoff ZBDongle-E and Home Assistant SkyConnect, cut the sensor's position reports at 80 bytes when it tracks 3 or more targets ([zigbee-herdsman#1886](https://github.com/Koenkk/zigbee-herdsman/issues/1886)). The converter uses everything that arrives: with 3 targets all positions and movement values still fit; with 4 or more, a missing target is assumed to stay where it was last seen. Z-Stack coordinators are not affected. Ghost targets make this happen more often, so get rid of them (see **A dot you don't trust** above).
+- Ember (EZSP) coordinators, like the Sonoff ZBDongle-E and Home Assistant SkyConnect, cut the sensor's position reports at 80 bytes when it tracks 3 or more targets ([zigbee-herdsman#1886](https://github.com/Koenkk/zigbee-herdsman/issues/1886)). The converter uses everything that arrives: with 3 targets all positions and movement values still fit; with 4 or more, a missing target is assumed to stay where it was last seen. Coordinators with Texas Instruments Z-Stack firmware have not shown this. SMLIGHT's ZeroStack firmware, which also shows up as Z-Stack in Zigbee2MQTT, may lose these long reports altogether ([#27](https://github.com/bobtekkk/aqara-fp400-zone-card/issues/27)). Ghost targets make this happen more often, so get rid of them (see **A dot you don't trust** above).
 - Sensor firmware 0060 changed how the sensor describes each dot. The converter reads the firmware version by itself, again after an update, so both old and new firmware work. Converters before 0.7.0 leave a zone's activity unknown on firmware 0060 and later.
 - Everything in the settings panel is also a normal Home Assistant entity (select, number, switch, button) on the FP400 device page.
 - The FP400 forgets its areas and mounting when it loses power. The converter keeps those areas, mounting values and scalar settings and puts them back when the sensor comes back; the Zigbee2MQTT log says what it put back. Native zones and their empty delay stay on the sensor through a power cut.

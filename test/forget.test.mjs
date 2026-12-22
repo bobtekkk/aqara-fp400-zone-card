@@ -43,11 +43,11 @@ test('a dot that wobbles less than 10 cm counts as still; a bigger move starts t
     assert.deepEqual(t.stillFor(5 * minute, 10 * minute), []);
     assert.deepEqual(t.stillFor(5 * minute, 11 * minute), [4]);
 });
-test('a target that left is not still; a cut report keeps the ones it lost; an empty room clears all', () => {
+test('a target that left is not still; one a cut report lost starts its time again; an empty room clears all', () => {
     const t = new SoftwareZoneTracker({});
     t.accept([{id: 1, x: 0, y: 100}, {id: 2, x: 50, y: 200}], 0);
     t.accept([{id: 1, x: 0, y: 100}], minute, 2);
-    assert.deepEqual(t.stillFor(minute, minute), [1, 2]);
+    assert.deepEqual(t.stillFor(minute, minute), [1]);
     t.accept([{id: 1, x: 0, y: 100}], 2 * minute);
     assert.deepEqual(t.stillFor(minute, 2 * minute), [1]);
     t.setPresence(false, 3 * minute);

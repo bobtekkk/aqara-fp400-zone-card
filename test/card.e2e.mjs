@@ -125,6 +125,66 @@ async function nativeMode(page){
     await page.evaluate(()=>{const c=document.querySelector('fp400-zone-card');c.view={x:-400,y:-50,width:800,height:900};c.render();});
 }
 const scenarios = {
+    async EDIT1() { // audit card-logic-8: Esc in a Settings field only leaves that field; unsaved area edits stay
+        const page = await open();
+        await btn(page, 'areas').click();
+        await drag(page, [-300, 250], [-150, 400]);
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        await setting(page, 'installation_height').click(); await page.keyboard.press('End'); await page.keyboard.type('5');
+        await page.keyboard.press('Escape');
+        let s = await st(page);
+        check('EDIT1.1 Esc while typing in a number field keeps the unsaved area edit', s.pending.length === 1 && s.dashed === 1 && s.mode === 'areas' && !/removed/.test(s.message), s);
+        await page.keyboard.press('Backspace'); // the typing is undone, so leaving the field changes nothing
+        await setting(page, 'presence_sensitivity').focus(); await page.keyboard.press('Escape');
+        s = await st(page);
+        check('EDIT1.2 Esc in a select keeps it too', s.pending.length === 1 && s.mode === 'areas' && !/removed/.test(s.message), s);
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        await page.locator('fp400-zone-card svg.map').focus(); await page.keyboard.press('Escape');
+        s = await st(page);
+        check('EDIT1.3 Esc on the map still cancels the area edits', s.pending.length === 0 && s.mode === 'select' && /1 unsaved area edit removed/.test(s.message), s);
+        check('EDIT1.4 nothing was sent', (await calls(page)).length === 0 && (await sim(page)).calls.length === 0, await calls(page));
+        noErrors('EDIT1.5', page); await page.close();
+    },
+    async EDIT2() { // audit card-logic-9: a language change during a drag waits for the drag to end, so touch keeps working
+        const page = await open('?lang=en&latency=50', {hasTouch: true});
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
+        const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {drag: c.drag?.kind ?? null, title: c.shadowRoot.querySelector('h1').textContent, y: c.view.y}; });
+        const a = await screen(page, 300, 600); // empty grid, so a finger pans
+        await touch('touchStart', a.x, a.y); await touch('touchMove', a.x, a.y + 10);
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c._hass.locale.language = 'it'; c.hass = {...c._hass}; });
+        let v = await look();
+        check('EDIT2.1 the card waits for the drag to end before it redraws in the new language', v.drag === 'pan' && v.title === 'Room zones', v);
+        await touch('touchMove', 1400, 300); await touch('touchEnd'); // the finger lifts over the sidebar
+        v = await look();
+        check('EDIT2.2 lifting the finger outside the map ends the drag, and then the card is in Italian', v.drag === null && v.title === 'Zone della stanza', v);
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -400, y: -50, width: 800, height: 900}; c.render(); });
+        const before = -50;
+        await touch('touchStart', a.x, a.y); await touch('touchMove', a.x, a.y + 60); await touch('touchEnd');
+        v = await look();
+        check('EDIT2.3 a new one-finger pan still moves the map', v.drag === null && v.y !== before, {before, v});
+        noErrors('EDIT2.4', page); await page.close();
+    },
+    async EDIT3() { // audit card-security-3: a malformed live message is dropped; the card keeps drawing and stays responsive
+        const page = await open('?mqtt=1&latency=50&tick=600000'); // dots are sent only when this scenario says so
+        const dots = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {dots: r.querySelectorAll('#targets .target:not(.lost)').length, badge: r.querySelector('#live').textContent.trim()}; });
+        await page.waitForFunction(() => window.__sim.listener); await page.evaluate(() => window.__sim.sendTargets());
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').shadowRoot.querySelectorAll('#targets .target').length === 2);
+        await page.evaluate(() => { const bad = {toString: 0}; window.__sim.listener({payload: JSON.stringify({targets_xy: 5, tracking_targets: [{id: 1, type: bad}], tracking_status: 'valid', tracking_last_update: bad, interference_mask_hex: bad, edge_mask_hex: [1], learning_result_time: bad})}); });
+        await page.waitForTimeout(1300); // the live clock ticks at least once
+        check('EDIT3.1 a malformed message breaks nothing: no errors, no dots from it', page.errors.length === 0 && (await dots()).dots === 0, {errors: page.errors, ...(await dots())});
+        await page.evaluate(() => window.__sim.sendTargets());
+        let d = await dots();
+        check('EDIT3.2 the next good report draws the dots again', d.dots === 2 && d.badge === 'Live · 2 targets', d);
+        await page.evaluate(() => { const n = 20000; window.__sim.listener({payload: JSON.stringify({targets_xy: Array.from({length: n}, (_, i) => `${i}:0:${i % 900}`).join(';'), tracking_targets: Array.from({length: n}, (_, i) => ({id: i, moving: true})), tracking_status: 'valid', tracking_last_update: new Date().toISOString()})}); });
+        await page.waitForTimeout(1300);
+        d = await dots();
+        check('EDIT3.3 a huge target list is not drawn', d.dots <= 32, d);
+        await page.evaluate(() => window.__sim.sendTargets());
+        d = await dots();
+        check('EDIT3.4 and real dots come back after it', d.dots === 2, d);
+        noErrors('EDIT3.5', page); await page.close();
+    },
     async RENAMED() {
         for(const admin of [false,true]) {
             const page=await open(`?renamedsettings=1&latency=20${admin?'&admin=1':''}`);
@@ -809,6 +869,156 @@ const scenarios = {
         await old.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
         check('NB10 a converter without people_only (before 0.7) gets no Bed zone box, since it would drop the type',await old.locator('fp400-zone-card input[data-field="bed"]').count()===0&&await old.locator('fp400-zone-card input[data-field="name"]').count()===1);
         noErrors('NB11',old);await old.close();
+    },
+    async DEV1() { // audit 2026-12-22: device: office is office, never office_desk paired before it
+        const page = await open('?registry=1&prefix=office&other=office_desk&device=office&latency=50');
+        await page.waitForFunction(() => { const c = document.querySelector('fp400-zone-card'); return c.registryRead && c.loaded.size === 8; });
+        const r = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {device: c.device, ieee: c.fp?.ieee, zones: Object.values(c.drafts).filter(Boolean).map(z => z.name), message: c.shadowRoot.querySelector('#message').textContent, registry: c.registry?.map(d => d.label)}; });
+        check('DEV1.1 with office_desk listed first, device: office still shows office\'s own zones', r.device === 'office' && r.ieee === '0x54ef440000000001' && JSON.stringify(r.zones) === '["Desk","Bed"]' && JSON.stringify(r.registry) === '["office_desk","office"]' && !/doesn't have/.test(r.message), r);
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        await page.locator('fp400-zone-card input[data-field="name"]').fill('Office desk'); await page.locator('fp400-zone-card input[data-field="name"]').press('Enter');
+        await btn(page, 'save').click(); await waitIdle(page);
+        const call = await page.evaluate(() => window.__sim.calls.at(-1));
+        check('DEV1.2 and Save writes office\'s zone, not office_desk\'s', call.entity_id === 'text.office_software_zone_1_config' && /Office desk/.test(call.value), call);
+        noErrors('DEV1.3', page); await page.close();
+    },
+    async DEV2() { // audit 2026-12-22: two Zigbee2MQTT instances, and live dots on the sensor's own base topic
+        const page = await open('?registry=1&mqtt=1&prefix=upstairs&base=zigbee2mqtt_upstairs&friendly=Upstairs%20FP400&other=hall&device=upstairs&latency=50&tick=500');
+        await page.waitForFunction(() => { const c = document.querySelector('fp400-zone-card'); return c.registryRead && c.loaded.size === 8 && c.mqttTopic; });
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').shadowRoot.querySelectorAll('#targets .target[data-target]').length === 2, null, {timeout: 5000}).catch(() => {});
+        const r = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {device: c.device, base: c.fp?.baseTopic, zones: Object.values(c.drafts).filter(Boolean).map(z => z.name), message: c.shadowRoot.querySelector('#message').textContent, topic: c.mqttTopic, live: c.shadowRoot.querySelector('#live').textContent.trim(), registry: c.registry?.map(d => `${d.label}${d.baseTopic}`)}; });
+        check('DEV2.1 the FP400 on the second Zigbee2MQTT is found and shown, not the first one\'s', r.device === 'upstairs' && r.base === 'zigbee2mqtt_upstairs' && JSON.stringify(r.zones) === '["Desk","Bed"]' && !/doesn't have/.test(r.message) && JSON.stringify(r.registry) === '["hallzigbee2mqtt","upstairszigbee2mqtt_upstairs"]', r);
+        check('DEV2.2 its live dots come from its own base topic and Zigbee2MQTT name', r.topic === 'zigbee2mqtt_upstairs/Upstairs FP400' && r.live === 'Live · 2 targets', r);
+        noErrors('DEV2.3', page); await page.close();
+    },
+    async DEV3() { // audit 2026-12-22: a custom base topic with / and _, and renamed switches found through the registry
+        const page = await open('?renamedsettings=1&mqtt=1&base=z2m/home_1&friendly=Living%20Room%20FP400&latency=20');
+        await page.waitForFunction(() => { const c = document.querySelector('fp400-zone-card'); return c.registryRead && c.mqttTopic; });
+        const r = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {topic: c.mqttTopic, recognition: c.entity('switch', 'ai_high_precision')}; });
+        check('DEV3.1 on base topic z2m/home_1 the card hears the sensor on its own topic', r.topic === 'z2m/home_1/Living Room FP400', r);
+        await btn(page, 'settings').first().click();
+        const recognition = page.locator('fp400-zone-card [data-setting="switch.office_recognition"]');
+        check('DEV3.2 a renamed switch shows in Settings', r.recognition === 'switch.office_recognition' && await recognition.count() === 1, r);
+        await recognition.check(); await waitMessage(page, /Saved: Better person recognition/);
+        const call = (await calls(page)).at(-1);
+        check('DEV3.3 and turning it on changes that switch', call.domain === 'switch' && call.service === 'turn_on' && call.entity_id === 'switch.office_recognition', call);
+        noErrors('DEV3.4', page); await page.close();
+    },
+    async DEV4() { // audit 2026-12-22: a zone configuration turned off in Home Assistant leaves out just that zone
+        const ready = async query => {
+            const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+            page.errors = []; page.on('pageerror', e => page.errors.push(String(e)));
+            await page.goto(BASE + query);
+            // A zone that stays away counts as off only after the card's grace, shortened here.
+            await page.waitForFunction(() => document.querySelector('fp400-zone-card')?.mounted);
+            await page.evaluate(() => { document.querySelector('fp400-zone-card').loadingGrace = 300; });
+            await page.waitForFunction(() => document.querySelector('fp400-zone-card')?.firstFit, null, {timeout: 5000}).catch(() => {});
+            await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -400, y: -50, width: 800, height: 900}; c.render(); });
+            return page;
+        };
+        let page = await ready('?registry=1&off=8&latency=50');
+        let s = await st(page);
+        const zones = () => page.evaluate(() => Object.values(document.querySelector('fp400-zone-card').drafts).filter(Boolean).map(z => z.name));
+        check('DEV4.1 the other zones load and Draw zone works', JSON.stringify(await zones()) === '["Desk","Bed"]' && !(await btn(page, 'draw').isDisabled()), {zones: await zones(), s});
+        check('DEV4.2 the card names what is turned off, and does not blame Zigbee2MQTT', s.message === 'Zone 8 is left out: text.0x54ef440000000001_software_zone_8_config is turned off or missing in Home Assistant. Turn it on to use this zone.', s.message);
+        await btn(page, 'draw').click(); await drag(page, [-300, 600], [-100, 800]);
+        await btn(page, 'save').click(); await waitIdle(page);
+        s = await st(page);
+        const call = await page.evaluate(() => window.__sim.calls.at(-1));
+        check('DEV4.3 a new zone goes into a slot Home Assistant has', call.entity_id === 'text.0x54ef440000000001_software_zone_3_config' && /^Saved/.test(s.message), {call, message: s.message});
+        noErrors('DEV4.4', page); await page.close();
+        page = await ready('?registry=1&off=1&latency=50');
+        s = await st(page);
+        const r = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {device: c.device, zones: Object.values(c.drafts).filter(Boolean).map(z => z.name)}; });
+        check('DEV4.5 with zone 1 turned off the card still finds the FP400 and its other zones', r.device === '0x54ef440000000001' && JSON.stringify(r.zones) === '["Bed"]' && /^Zone 1 is left out: text\.0x54ef440000000001_software_zone_1_config/.test(s.message) && !/No FP400/.test(s.message), {r, message: s.message});
+        noErrors('DEV4.6', page); await page.close();
+    },
+    async DEV5() { // audit 2026-12-22: converter 0.6 (no people_only) on a ceiling would paint areas 5 m off, so the card won't
+        const page = await open('?nopeople=1&latency=50');
+        const mount = async value => {
+            await btn(page, 'settings').first().click();
+            await setting(page, 'installation_mode').selectOption(value); await waitMessage(page, /Saved: Mounted on/);
+            await page.locator('fp400-zone-card #settings [data-action="settings"]').click();
+        };
+        await mount('ceiling');
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').gridY0 === -500);
+        await btn(page, 'areas').click();
+        let s = await st(page);
+        check('DEV5.1 on the ceiling Areas says the converter must be updated, and paints nothing', s.mode === 'select' && !s.areasDisabled && s.message === 'On the ceiling, areas need the newer converter. Update the FP400 converter in Zigbee2MQTT.', s);
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -600, y: -600, width: 1200, height: 1200}; c.render(); });
+        await clickAt(page, -160, 260);
+        check('DEV5.2 and Ignore this spot is off', (await st(page)).target === 4 && await btn(page, 'ignore-target').isDisabled());
+        await btn(page, 'close-target').click();
+        await mount('wall');
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').gridY0 === 0);
+        await btn(page, 'areas').click();
+        s = await st(page);
+        check('DEV5.3 on a wall the same converter paints areas as before', s.mode === 'areas' && /^Drag on the map to paint/.test(s.message), s);
+        noErrors('DEV5.4', page); await page.close();
+    },
+    async DEV6() { // review 2026-12-22: the "left out" message stays true while zones arrive late or are turned on again
+        const fresh = async query => {
+            const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+            page.errors = []; page.on('pageerror', e => page.errors.push(String(e)));
+            await page.goto(BASE + query);
+            await page.waitForFunction(() => document.querySelector('fp400-zone-card')?.registryRead);
+            return page;
+        };
+        // First pairing with the card open: zones 4 to 8 arrive a moment after the others.
+        let page = await fresh('?registry=1&off=4,5,6,7,8&latency=50');
+        await page.waitForTimeout(1500);
+        let s = await st(page);
+        check('DEV6.1 zones still on their way are not called turned off', !/left out|turned off/.test(s.message) && await btn(page, 'draw').isDisabled(), s.message);
+        await page.evaluate(() => { for (const n of [4, 5, 6, 7, 8]) window.__sim.turnOn(n); });
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').firstFit, null, {timeout: 5000}).catch(() => {});
+        s = await st(page);
+        check('DEV6.2 when they arrive the card is ready and says all is saved', s.message === 'All changes are saved.' && !(await btn(page, 'draw').isDisabled()), s.message);
+        noErrors('DEV6.3', page); await page.close();
+        // Zone 8 turned off, and turned on again while the card is open.
+        page = await fresh('?registry=1&off=8&latency=50');
+        await page.evaluate(() => { document.querySelector('fp400-zone-card').loadingGrace = 300; });
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').firstFit, null, {timeout: 5000}).catch(() => {});
+        s = await st(page);
+        check('DEV6.4 the card says zone 8 is left out', /^Zone 8 is left out/.test(s.message), s.message);
+        await page.evaluate(() => window.__sim.turnOn(8));
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').loaded.size === 8, null, {timeout: 5000}).catch(() => {});
+        s = await st(page);
+        check('DEV6.5 turned on again, zone 8 loads and the message no longer says it is off', s.message === 'All changes are saved.' && await page.evaluate(() => document.querySelector('fp400-zone-card').loaded.size) === 8, s.message);
+        noErrors('DEV6.6', page); await page.close();
+    },
+    async LANG() { // issue #31: the card follows the Home Assistant language, and English stays the fallback
+        const page = await open('?lang=it&latency=50');
+        const look = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, q = s => r.querySelector(s).textContent; return {title: q('h1'), legend: q('.legend'), list: q('#zone-list'), settings: q('#settings'), areas: q('#inspector')}; });
+        let s = await st(page), v = await look();
+        check('LANG1 an Italian profile gets the card in Italian, although Home Assistant names the language only after the card is set up', v.title === 'Zone della stanza' && s.saveLabel === 'Salva zone' && s.drawLabel === '＋ Disegna zona' && /Posizioni in tempo reale/.test(v.legend), {v, s});
+        check('LANG2 the zone rows too', /Occupata · 1 persona, fermo/.test(v.list) && /Vuota/.test(v.list), v.list);
+        await btn(page, 'draw').click(); await drag(page, [100, 400], [250, 550]);
+        s = await st(page);
+        check('LANG3 drawing counts the unsaved zone in Italian', s.message === '1 zona con modifiche non salvate.', s);
+        await btn(page, 'save').click(); await waitIdle(page);
+        s = await st(page);
+        check('LANG4 and saving says so in Italian', s.message === 'Salvato. Le tue zone sono attive in Home Assistant.', s);
+        await btn(page, 'areas').click();
+        s = await st(page); v = await look();
+        check('LANG5 areas: buttons, names and help in Italian', s.areasLabel === '✕ Annulla aree' && /Punto da ignorare/.test(v.areas) && s.message.startsWith('Trascina sulla mappa per dipingere celle «punto da ignorare».'), {s, areas: v.areas});
+        await btn(page, 'areas').click();
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        v = await look();
+        check('LANG6 sensor settings in Italian', /IMPOSTAZIONI DEL SENSORE/.test(v.settings) && /RILEVAMENTO/.test(v.settings) && /Sensibilità/.test(v.settings) && /Montato a/.test(v.settings), v.settings.slice(0, 300));
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        // The profile language changes: the card is drawn again in English and keeps working.
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c._hass.locale.language = 'en-GB'; c.hass = {...c._hass}; });
+        s = await st(page); v = await look();
+        check('LANG7 switching the profile to English redraws the card in English', v.title === 'Room zones' && s.saveLabel === 'Save zones' && /Live target positions/.test(v.legend) && /Occupied · 1 person, still/.test(v.list), {v, s});
+        check('LANG8 the last message stays until the next one', s.message === 'Aree chiuse.', s.message);
+        await btn(page, 'draw').click(); await drag(page, [-350, 600], [-250, 700]);
+        s = await st(page);
+        check('LANG9 the redrawn card still draws and counts in English', s.message === '1 zone with unsaved changes.' && s.mode === 'select' && !s.saveDisabled, s);
+        await btn(page, 'discard').click();
+        noErrors('LANG10', page); await page.close();
+        const other = await open('?lang=xx');
+        check('LANG11 a language the card does not have shows English', await other.locator('fp400-zone-card h1').textContent() === 'Room zones');
+        noErrors('LANG12', other); await other.close();
     },
 };
 
