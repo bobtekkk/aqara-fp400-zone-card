@@ -186,7 +186,7 @@ A zone you have not named yet (it is still called **Zone 1**) keeps Home Assista
 
 ### Events for automations
 
-The FP400's action entity (`event.<fp400>_action`, plus a device trigger in the automation editor) fires:
+The FP400 sends these events as its `action`:
 
 | Event | When |
 |---|---|
@@ -194,6 +194,10 @@ The FP400's action entity (`event.<fp400>_action`, plus a device trigger in the 
 | `enter` / `leave` | Someone enters or leaves the room. |
 | `approach` / `away` | Someone comes close to the sensor or walks away (distance set by **Approach distance**). |
 | `left_in`, `left_out`, `right_in`, `right_out` | Sideways movement, when **Movement events** is set to **Left and right**. |
+
+With Zigbee2MQTT's default settings, use them as a device trigger: in the automation editor, add a trigger, choose **Device** and pick the FP400. An event joins that list the first time it happens, so walk into and out of a new zone once before you look for it. An **MQTT** trigger works from the start: topic `zigbee2mqtt/<FP400 name>/action` (your base topic and the sensor's name in Zigbee2MQTT), payload `software_zone_1_enter`.
+
+If you turn on **Home Assistant experimental event entities** in Zigbee2MQTT's settings (`homeassistant.experimental_event_entities`), the events also arrive on an `event.<fp400>_action` entity.
 
 ## Languages
 

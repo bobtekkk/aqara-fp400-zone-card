@@ -55,7 +55,7 @@ test('zone bounds are validated before saving',()=>{
  assert.equal(parseSoftwareZone('clear'),null);
  assert.deepEqual(parseSoftwareZone(JSON.stringify(desk)),desk);
 });
-test('save/reload configuration; rejected subscription does not claim success',async()=>{
+test('save/reload configuration; a refused position request does not stop the save',async()=>{
  let saved=0;
  const device={ieeeAddr:'test-device',meta:{},save:async()=>{saved++;},getEndpoint:()=>({command:async()=>({statusCode:0})})};
  const c=definition.toZigbee.find(c=>c.key.includes('software_zone_1_config'));
@@ -65,7 +65,7 @@ test('save/reload configuration; rejected subscription does not claim success',a
  const restored=new SoftwareZoneTracker(device.meta.fp400SoftwareZones);restored.accept([{x:0,y:80}],0);
  assert.equal(restored.state(0).software_zone_1_occupancy,true);
  device.getEndpoint=()=>({command:async()=>({statusCode:128})});
- await assert.rejects(()=>c.convertSet(null,'software_zone_2_config',desk,{device,publish:()=>{}}));assert.equal(saved,1);
+ await c.convertSet(null,'software_zone_2_config',desk,{device,publish:()=>{}});assert.equal(saved,2);assert.deepEqual(device.meta.fp400SoftwareZones[2],desk);
  await definition.onEvent({type:'stop',data:{ieeeAddr:device.ieeeAddr}});
 });
 test('two zone saves at the same moment both persist',async()=>{

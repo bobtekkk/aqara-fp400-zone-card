@@ -5,6 +5,7 @@ import {Zcl} from 'zigbee-herdsman';
 import * as m from 'zigbee-herdsman-converters/lib/modernExtend';
 import * as exposes from 'zigbee-herdsman-converters/lib/exposes';
 import {logger} from 'zigbee-herdsman-converters/lib/logger';
+import * as globalStore from 'zigbee-herdsman-converters/lib/store';
 const e = exposes.presets;
 const ea = exposes.access;
 const NS = 'zhc:fp400';
@@ -69,6 +70,7 @@ const fp400ConfigControl = {
         if (!Object.hasOwn(option.values, value)) throw new Error(`Invalid ${key}: ${value}`);
         const endpoint = meta.device.getEndpoint(1);
         if (['installation_mode', 'side_installation'].includes(key) && value === 'unknown') throw new Error('Unknown is a diagnostic value; choose an actual mounting mode');
+        if (['installation_mode', 'side_installation'].includes(key)) await noticeLostMounting(meta.device, key);
         await endpoint.write(configCluster, {[option.id]: {value: option.values[value], type: option.type}}, manufacturerOptions);
         const readback = decodeConfig(await endpoint.read(configCluster, [configOptions[key].id], manufacturerOptions));
         if (readback[key] !== value) throw new Error(`${key} was not confirmed by the sensor`);
@@ -234,7 +236,9 @@ export function polygonCells(points, y0 = 0) {
     return bits;
 }
 // Region masks and software zones are edited read-modify-write; overlapping edits would overwrite each other.
-const deviceLocks = new Map();
+// A copy loaded in place (see the end of this file) shares the locks, so its edits also wait for the old copy's.
+const copies = 'aqara-fp400-converter';
+const deviceLocks = globalStore.getValue(copies, 'locks') ?? new Map();
 function withDeviceLock(device, task) {
     const run = (deviceLocks.get(device.ieeeAddr) ?? Promise.resolve()).then(() => task());
     deviceLocks.set(device.ieeeAddr, run.catch(() => {}));
@@ -258,9 +262,18 @@ const isMask = setting => setting.type === 0x41;
 const emptyMask = hex => !/[^0]/.test(hex);
 // Masks are kept as hex, everything else as the raw number (booleans included).
 function savedValue(setting, raw) {return isMask(setting) ? regionBuffer(raw).toString('hex') : Number(raw);}
-// What a wiped sensor reports: no areas, no mounting. Nothing worth taking over.
+// What a wiped sensor reports: no areas, no mounting. Nothing worth taking over. zigbee-herdsman turns a 0xFF ("no
+// value") reply into NaN, which JSON then keeps as null: never a setting either.
 function unsetValue(setting, value) {
-    return isMask(setting) ? emptyMask(value) : ['installation_mode', 'side_installation', 'installation_height'].includes(setting.name) && value === 0;
+    return isMask(setting) ? emptyMask(value) : !Number.isFinite(value) || ['installation_mode', 'side_installation', 'installation_height'].includes(setting.name) && value === 0;
+}
+// Setting a kept mounting again while the sensor reads it as unknown (as the card then shows) means it lost power and its
+// announcement was missed: check everything again now, or the 5-minute read would take its emptied areas for its own change.
+async function noticeLostMounting(device, name) {
+    const setting = keptSetting(name), kept = device.meta?.fp400Saved?.[savedKey(setting)]?.value;
+    if (kept === undefined || unsetValue(setting, kept)) return;
+    try {if (!unsetValue(setting, await readSetting(device, setting))) return;} catch {return;} // the write itself reports an offline sensor
+    restoreChecked.delete(device.ieeeAddr);restoreProgress.delete(device.ieeeAddr);
 }
 async function remember(device, setting, raw) {
     device.meta ??= {};
@@ -292,6 +305,8 @@ export async function restoreSettings(device) {
     };
     const savedKeyKnown = name => Object.values(saved).some(setting=>setting.name===name);
     let adopted = false;
+    // Converter 0.7.4 and older could keep a 0xFF reply (as null): drop it, so it is never written and can be taken over.
+    for (const [key, setting] of Object.entries(saved)) if (!isMask(setting) && unsetValue(setting, setting.value)) {delete saved[key];adopted = true;}
     for (const setting of restorable) {
         if (saved[savedKey(setting)]) continue;
         try {
@@ -326,7 +341,7 @@ export async function restoreSettings(device) {
     return {restored, failed, unsupported};
 }
 // Checked after a Zigbee2MQTT start, after the sensor announces itself (it does when power returns),
-// and when the periodic area read finds a kept area wiped.
+// when the periodic area read finds a kept area wiped, and when a kept mounting is set again on a sensor that lost it.
 const restoreChecked = new Set();
 const persistencePending = new Set(), restoreProgress = new Map();
 const restoreState = device => {
@@ -382,6 +397,7 @@ const fp400InstallationControl = {
         if (key !== 'installation_height') throw new Error('This installation diagnostic is read-only');
         if (!Number.isInteger(value) || value < 1 || value > 65535) throw new Error('Enter the actual mounting height in millimetres, greater than zero');
         const endpoint = meta.device.getEndpoint(1);
+        await noticeLostMounting(meta.device, 'installation_height');
         const limits = await endpoint.read(configCluster, [5, 6], manufacturerOptions);
         // Zero limits mean the device has not supplied usable bounds, not a 0 mm maximum.
         if (limits[5] > 0 && value < limits[5]) throw new Error(`Minimum mounting height is ${limits[5]} mm`);
@@ -461,17 +477,23 @@ const fp400AreaControl = {
         return writeRegion(meta.device, areaRegions[area], mask => setCells(mask, bits, key.endsWith('_add')));
     },
 };
+// One group that fails (an unsupported attribute, or a zone list an Ember coordinator cut) must not stop the others,
+// so every group is read and the first failure is reported afterwards.
 async function refreshFp400Configuration(endpoint) {
+    let failure;
     for (const attributes of [Object.values(configOptions).map(option => option.id), [4, 5, 6, 7, 8, 22], [16, 17], [18], [19], [20]]) {
-        await endpoint.read(configCluster, attributes, manufacturerOptions);
+        try {await endpoint.read(configCluster, attributes, manufacturerOptions);} catch (error) {failure ??= error;}
     }
+    if (failure) throw failure;
 }
 const fp400Refresh = {
     key: ['refresh_configuration'],
     convertSet: async (entity, key, value, meta) => {
         if (value !== 'refresh') throw new Error('Select refresh');
-        await refreshFp400Configuration(meta.device.getEndpoint(1));
+        let failure;
+        try {await refreshFp400Configuration(meta.device.getEndpoint(1));} catch (error) {failure = error;}
         await refreshZoneSettings(meta.device);
+        if (failure) throw failure;
     },
 };
 const fp400LearningResult = {
@@ -764,9 +786,9 @@ async function finishNativeZone(device, id, endpoints) {
         }
     } else {
         if (endpoint !== undefined) throw new Error('Native zone still exists after removal');
-        // A later zone with this ID may belong to another controller.
+        // A later zone with this ID may belong to another controller, so neither of its settings is put back onto it.
         for (const [key, setting] of Object.entries(device.meta.fp400Saved ?? {})) {
-            if (setting.name === `zone_${id}_absence_timeout`) delete device.meta.fp400Saved[key];
+            if ([`zone_${id}_absence_timeout`, `zone_${id}_sensitivity`].includes(setting.name)) delete device.meta.fp400Saved[key];
         }
     }
     const coordinator = context.coordinator ?? device.getEndpoint(1).binds.find(bind => bind.cluster.ID === 0x0406)?.target;
@@ -1015,12 +1037,13 @@ export class SoftwareZoneTracker {
         const unaccounted=missing>carried.length;
         if (missing<=0) this.lastSeen.clear(); // a complete report is the whole truth
         for (const t of targets) this.lastSeen.set(t.id,{...t,at:now});
-        // Where and since when each target has stayed put; a cut report says nothing about the targets it lost.
+        // Where and since when each target has stayed put. Only a target whose position arrived can be still: one a cut
+        // report lost may be walking (on Ember the 4th target is lost from every report), so its time starts again.
         for (const t of targets) {
             const spot=this.still.get(t.id);
             if (Number.isInteger(t.id) && (!spot || Math.hypot(t.x-spot.x,t.y-spot.y)>STILL_RADIUS)) this.still.set(t.id,{x:t.x,y:t.y,since:now});
         }
-        if (missing<=0) for (const id of this.still.keys()) if (!decoded.has(id)) this.still.delete(id);
+        for (const id of this.still.keys()) if (!decoded.has(id)) this.still.delete(id);
         const all=[...targets,...carried].filter(t=>!this.ignores(t)),events=[];
         for (const [id,z] of Object.entries(this.zones)) {
             const inside=all.filter(t=>inZone(t,z));
@@ -1092,13 +1115,14 @@ export class SoftwareZoneTracker {
     }
 }
 const softwareZoneContexts=new Map();
+let retired=false; // a newer copy of this converter has loaded
 function softwareContext(device, publish) {
     let context=softwareZoneContexts.get(device.ieeeAddr);
     if (!context) {
         context={tracker:new SoftwareZoneTracker(device.meta.fp400SoftwareZones ?? {}),publish,lastState:''};
         context.tracker.peopleOnly=device.meta.fp400PeopleOnly===true;
         // Publishes only changes that happen with time (absence timeouts, staleness).
-        context.timer=setInterval(()=>{
+        if (!retired) context.timer=setInterval(()=>{
             const state=context.tracker.state(Date.now()), encoded=JSON.stringify(state);
             if (encoded!==context.lastState) {context.lastState=encoded;context.publish?.(state);}
         },1000).unref();
@@ -1143,19 +1167,37 @@ export async function fp400Poll(device) {
         if (restored.length) logger.info(`FP400 '${device.ieeeAddr}' lost settings (usually a power cut); put back: ${restored.join(', ')}`, NS);
     }
     await forgetStillTargets(device);
-    if (Object.keys(device.meta.fp400SoftwareZones ?? {}).length || device.meta.fp400ForgetStill) await keepTracking(device);
-    if (Date.now()-(regionsReadAt.get(device.ieeeAddr) ?? 0) < 300000) return;
-    await withDeviceLock(device, async () => {
-        for (const id of Object.values(regionAttributes)) {
-            const data = await device.getEndpoint(1).read(configCluster, [id], manufacturerOptions);
-            // A kept area that reads empty: the sensor lost power without its announcement reaching us.
-            const kept = device.meta.fp400Saved?.[`1/${configCluster}/${id}`]?.value;
-            if (kept && !emptyMask(kept) && data?.[id] !== undefined && emptyMask(regionBuffer(data[id]).toString('hex'))) {
-                restoreChecked.delete(device.ieeeAddr);restoreProgress.delete(device.ieeeAddr);
+    // A refused position request must not stop the area read below, which also finds a missed power cut.
+    let failure;
+    if (Object.keys(device.meta.fp400SoftwareZones ?? {}).length || device.meta.fp400ForgetStill) await keepTracking(device).catch(error=>{failure=error;});
+    if (Date.now()-(regionsReadAt.get(device.ieeeAddr) ?? 0) >= 300000) {
+        await withDeviceLock(device, async () => {
+            const wiped = [], saved = device.meta.fp400Saved ?? {};
+            let intact = false;
+            for (const [name, id] of Object.entries(regionAttributes)) {
+                const data = await device.getEndpoint(1).read(configCluster, [id], manufacturerOptions);
+                if (data?.[id] === undefined || emptyMask(saved[`1/${configCluster}/${id}`]?.value ?? '')) continue;
+                if (!emptyMask(regionBuffer(data[id]).toString('hex'))) intact = true; else wiped.push(name);
             }
-        }
-    });
-    regionsReadAt.set(device.ieeeAddr, Date.now());
+            if (!wiped.length) return;
+            // A power cut wipes every area and the mounting (unsetValue), a partial one only some of them. Once the settings are
+            // checked, a kept area that reads empty was emptied by the sensor's own recognition if every kept mounting still reads
+            // as kept and another kept area or a kept mounting is still set: follow it.
+            let lost = !restoreChecked.has(device.ieeeAddr);
+            for (const name of ['installation_mode', 'side_installation', 'installation_height']) {
+                const setting = keptSetting(name), kept = saved[savedKey(setting)]?.value;
+                if (lost || kept === undefined || unsetValue(setting, kept)) continue;
+                if (await readSetting(device, setting) === kept) intact = true; else lost = true;
+            }
+            // Something kept is gone, nothing shows the rest survived, or it is still being put back: the sensor lost power
+            // without its announcement reaching us.
+            if (lost || !intact) {restoreChecked.delete(device.ieeeAddr);restoreProgress.delete(device.ieeeAddr);return;}
+            for (const name of wiped) await remember(device, keptSetting(name), Buffer.alloc(40));
+            logger.info(`FP400 '${device.ieeeAddr}' emptied ${wiped.join(' and ')} itself; the kept copy is empty now too`, NS);
+        });
+        regionsReadAt.set(device.ieeeAddr, Date.now());
+    }
+    if (failure) throw failure;
 }
 // Opt-in: tell the sensor to forget targets that have not moved for the minutes chosen in forget_still_targets.
 async function forgetStillTargets(device) {
@@ -1202,12 +1244,14 @@ const softwareZoneControl={
         return withDeviceLock(meta.device, async()=>{
             const zones={...meta.device.meta.fp400SoftwareZones};
             if (zone) zones[id]=zone;else delete zones[id];
-            if (Object.keys(zones).length) await subscribeTracking(meta.device);
             const previous=meta.device.meta.fp400SoftwareZones;
             meta.device.meta.fp400SoftwareZones=zones;
             try {await meta.device.save();} catch(error) {meta.device.meta.fp400SoftwareZones=previous;throw error;}
             const context=softwareContext(meta.device,meta.publish);
             context.tracker.zones=zones;context.tracker.reset(id);
+            // The zone lives only in Zigbee2MQTT, so a sensor that does not take the position request must not fail
+            // (or hold up) the save: keepTracking logs it once and the 10 s poll asks again.
+            if (Object.keys(zones).length) keepTracking(meta.device).catch(()=>{});
             return {state:zoneState(context)};
         });
     },
@@ -1438,6 +1482,17 @@ export async function fp400UnreportedPoll(device) {
     });
     if (failure) throw failure;
 }
+async function fp400PeoplePoll(device) {
+    const endpoint = device.getEndpoint(1);
+    for (const [cluster, attribute] of [['aqaraFp400Radar', 'humanCount'], ['aqaraFp400Location', 'activityState']]) {
+        try {await endpoint.read(cluster, [attribute], manufacturerOptions);} catch {}
+    }
+}
+// Zigbee2MQTT's converter editor and API load a saved converter as a new copy of this file but stop nothing: zhc keeps
+// running each poll the old copy started, and no new 'start' reaches the new copy. So every poll runs the newest copy's
+// code, and an older copy stops its own timers once a newer one has loaded (end of this file).
+const polls = {fp400Poll, fp400UnreportedPoll, fp400PeoplePoll};
+const newestPoll = name => device => (globalStore.getValue(copies, 'polls')?.[name] ?? polls[name])(device);
 
 export default {
     zigbeeModel: ['lumi.models.4447_8295'],
@@ -1539,7 +1594,7 @@ export default {
             commandsResponse: {},
         }),
         fp400NativeLifecycle,
-        m.poll({key:'fp400_tracking_subscription',defaultIntervalSeconds:10,poll:fp400Poll}),
+        m.poll({key:'fp400_tracking_subscription',defaultIntervalSeconds:10,poll:newestPoll('fp400Poll')}),
         m.deviceEndpoints({
             multiEndpointSkip: [...nativeZoneExposes.map(expose => expose.property), ...zoneSettingKeys, 'maximum_detection_targets', ...Object.keys(configOptions), ...fp400AdditionalExposes.map(expose => expose.property), 'spatial_learning', 'detection_depth', 'presence_sensitivity', 'absence_timeout'],
             endpoints: Object.fromEntries(Array.from({length: 10}, (_, i) => [String(i + 1), i + 1])),
@@ -1552,17 +1607,8 @@ export default {
         m.identify(),
         m.illuminance({endpointNames: ['2'], reporting: false}),
         fp400ReportingSlots,
-        m.poll({key: 'fp400_unreported_attributes', defaultIntervalSeconds: 60, poll: fp400UnreportedPoll}),
-        m.poll({
-            key: 'fp400_people_attributes',
-            defaultIntervalSeconds: 30,
-            poll: async (device) => {
-                const endpoint = device.getEndpoint(1);
-                for (const [cluster, attribute] of [['aqaraFp400Radar', 'humanCount'], ['aqaraFp400Location', 'activityState']]) {
-                    try {await endpoint.read(cluster, [attribute], manufacturerOptions);} catch {}
-                }
-            },
-        }),
+        m.poll({key: 'fp400_unreported_attributes', defaultIntervalSeconds: 60, poll: newestPoll('fp400UnreportedPoll')}),
+        m.poll({key: 'fp400_people_attributes', defaultIntervalSeconds: 30, poll: newestPoll('fp400PeoplePoll')}),
     ],
     configure: async (device) => {
         await refreshZoneSettings(device);
@@ -1583,3 +1629,8 @@ export default {
         }
     },
 };
+// Only once this copy has built its definition: hand the polls over and stop the older copy's zone timers.
+globalStore.getValue(copies, 'retire')?.();
+globalStore.putValue(copies, 'locks', deviceLocks);
+globalStore.putValue(copies, 'polls', polls);
+globalStore.putValue(copies, 'retire', () => {retired = true; for (const context of softwareZoneContexts.values()) clearInterval(context.timer);});
