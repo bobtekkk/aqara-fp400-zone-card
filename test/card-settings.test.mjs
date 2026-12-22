@@ -9,7 +9,8 @@ for (const admin of [false, true]) test(`renamed settings use the selected devic
         ['select', 'presence_sensitivity', 'select.office_detection', 'high', 'select_option', {option: 'high'}],
         ['switch', 'ai_high_precision', 'switch.office_recognition', 'on', 'turn_on', {}],
     ];
-    const registry = Object.fromEntries(items.map(([, key, id]) => [id, {unique_id: `0x54ef440000000001_${key}_zigbee2mqtt`}]));
+    // Zigbee2MQTT's unique IDs: <ieee>_<object_id>_<base topic>, and a switch's object_id is switch_<key>.
+    const registry = Object.fromEntries(items.map(([domain, key, id]) => [id, {unique_id: `0x54ef440000000001_${domain === 'switch' ? 'switch_' : ''}${key}_zigbee2mqtt`}]));
     registry['text.office_zone'] = {unique_id: '0x54ef440000000001_software_zone_1_config_zigbee2mqtt'};
     registry['text.other_zone'] = {unique_id: '0x54ef440000000002_software_zone_1_config_zigbee2mqtt'};
     registry['number.other_delay'] = {unique_id: '0x54ef440000000002_absence_timeout_zigbee2mqtt'};

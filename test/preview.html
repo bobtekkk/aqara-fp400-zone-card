@@ -11,11 +11,15 @@ import '../dist/fp400-zone-card.js';
 // mqtt (an admin gets the dots over MQTT, with what converter 0.7 knows about each: a person moving at the desk and a
 // pet lying still; set window.__sim.targets to change them, sent on the next tick or by window.__sim.sendTargets())
 // lang=<code> (the language of the Home Assistant profile, for example it; the card falls back to English)
+// base=<topic> (Zigbee2MQTT's MQTT base topic, which ends every unique ID) · friendly=<name> (the FP400's Zigbee2MQTT name)
+// other=<prefix> (a second FP400, paired first, with the zone "Other desk") · other_base=<topic> (it is on another Zigbee2MQTT)
+// off=<n,n> (these software zone configurations are turned off in Home Assistant) · nopeople (no people_only: converter 0.6)
+// window.__sim.turnOn(n) turns software zone n's configuration on again
 const params=new URLSearchParams(location.search),old=params.has('oldconv'),mqtt=params.has('mqtt');
 const device=params.get('prefix')??'0x54ef440000000001',card=document.querySelector('fp400-zone-card'),states={};
 if(params.has('phone'))document.querySelector('main').className='phone';
 // Entity IDs, and the Zigbee2MQTT key behind each one (what the registry's unique ID says).
-const idOf={},keyOf={},ieee='0x54ef440000000001';
+const idOf={},keyOf={},ieee='0x54ef440000000001',base=params.get('base')??'zigbee2mqtt',other=params.get('other');
 if(params.has('renamed'))for(const [d,k,n] of [['text','software_zone_1_config','kitchen_zone_configuration'],['binary_sensor','software_zone_1_occupancy','kitchen_occupancy'],['binary_sensor','software_zone_1_available','kitchen_tracking_available'],['sensor','software_zone_1_count','kitchen_people'],['sensor','software_zone_1_activity','kitchen_activity']])idOf[`${d}.${k}`]=`${d}.kitchen_fp400_${n}`;
 const set=(domain,key,state,attributes={})=>{const id=idOf[`${domain}.${key}`]??`${domain}.${device}_${key}`;keyOf[id]=key;states[id]={state,attributes};};
 if(params.has('renamedsettings'))Object.assign(idOf,{'number.absence_timeout':'number.office_delay','select.presence_sensitivity':'select.office_detection','switch.ai_high_precision':'switch.office_recognition'});
@@ -48,7 +52,7 @@ if(!params.has('nosettings')){
     set('sensor','learning_state','result_received');set('sensor','learning_result_code','0');
     if(!old)set('number','map_rotation',params.get('rotation')??'0',{min:-180,max:180,step:1});
     if(!old)set('number','forget_still_targets','0',{min:0,max:240,step:1});
-    if(!old)set('switch','people_only','off');
+    if(!old&&!params.has('nopeople'))set('switch','people_only','off');
 }
 // Simulated converter: three masks of 20 rows x 16 cols of 50 cm cells (x -400..400, y 0..1000, or -500..500 on the ceiling), columns right to left.
 // Like the real converter, each edit reads the mask, waits for the radio, then writes it back,
@@ -122,15 +126,27 @@ const hass={states,user:{is_admin:params.has('admin')||mqtt},callService:async(d
     else later(()=>{states[id]={state:data.value,attributes:{}};});
 }};
 if(params.has('offline'))for(const id of Object.keys(states))states[id]={state:'unavailable',attributes:states[id].attributes};
+// The second FP400 (0x...02): its zone configurations and a switch. Zone 1 is "Other desk".
+const otherIds=[];
+if(other)for(let i=1;i<=8;i++){const id=`text.${other}_software_zone_${i}_config`;otherIds.push(id);keyOf[id]=`software_zone_${i}_config`;states[id]={state:i===1?JSON.stringify({name:'Other desk',x_min:150,x_max:300,y_min:400,y_max:550,absence_timeout:3}):'clear',attributes:{}};}
+if(other){const id=`switch.${other}_people_only`;otherIds.push(id);keyOf[id]='people_only';states[id]={state:'off',attributes:{}};}
+// Turned off in Home Assistant: no state, and not in hass.entities (list_for_display leaves them out); get_entries still has them.
+const off=new Set((params.get('off')??'').split(',').filter(Boolean).map(n=>`text.${device}_software_zone_${n}_config`));
+for(const id of off)delete states[id];
+// Zigbee2MQTT's unique ID: <ieee>_<object_id>_<base topic>, where a switch's object_id is switch_<key>.
+const uniqueId=id=>`${otherIds.includes(id)?'0x54ef440000000002':ieee}_${id.startsWith('switch.')?'switch_':''}${keyOf[id]}_${otherIds.includes(id)?params.get('other_base')??'zigbee2mqtt':base}`;
+hass.devices={fp400:{name:params.get('friendly')??device},other:{name:other}};
 if(params.has('registry')||params.has('renamed')||params.has('renamedsettings')){
-    hass.entities=Object.fromEntries(Object.keys(keyOf).map(id=>[id,{entity_id:id,platform:'mqtt',device_id:'fp400'}]));
+    hass.entities=Object.fromEntries([...otherIds,...Object.keys(keyOf).filter(id=>!otherIds.includes(id))].filter(id=>!off.has(id)).map(id=>[id,{entity_id:id,platform:'mqtt',device_id:otherIds.includes(id)?'other':'fp400'}]));
     hass.callWS=async msg=>{
         sim.ws.push(msg.type);
         if(msg.type==='config/entity_registry/update'&&hass.user.is_admin){if('name' in msg)names[msg.entity_id]=msg.name;return {};}
         if(msg.type!=='config/entity_registry/get_entries')throw new Error('Unauthorized');
-        return Object.fromEntries(msg.entity_ids.map(id=>[id,keyOf[id]?{entity_id:id,unique_id:`${ieee}_${keyOf[id]}_zigbee2mqtt`,device_id:'fp400',platform:'mqtt',name:names[id]??null}:null]));
+        return Object.fromEntries(msg.entity_ids.map(id=>[id,keyOf[id]?{entity_id:id,unique_id:uniqueId(id),device_id:otherIds.includes(id)?'other':'fp400',platform:'mqtt',name:names[id]??null,disabled_by:off.has(id)?'user':null}:null]));
     };
 }
+// Turn a software zone configuration back on in Home Assistant (or let it arrive late, as discovery does).
+sim.turnOn=n=>{const id=`text.${device}_software_zone_${n}_config`;off.delete(id);states[id]={state:'clear',attributes:{}};if(hass.entities)hass.entities={...hass.entities,[id]:{entity_id:id,platform:'mqtt',device_id:'fp400'}};card.hass={...hass};};
 sim.friendly=key=>{const id=Object.keys(keyOf).find(id=>keyOf[id]===key);return `FP400 ${names[id]??(key[0].toUpperCase()+key.slice(1)).replaceAll('_',' ')}`;};
 if(params.has('held')){set('sensor','tracking_status','held');set('binary_sensor','software_zone_1_available','on');}
 // Live MQTT, like the converter's device topic: each frame has the dots, and with People only on the ones that are not people are ignored.

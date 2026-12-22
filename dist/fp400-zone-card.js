@@ -194,24 +194,31 @@ export function draftMask(saved,clear=false,ops=[],y0=0){
     return bits;
 }
 // Entity IDs look like text.<device>_software_zone_1_config; <device> is the FP400's friendly name in Zigbee2MQTT.
+// Any zone's configuration will do: zone 1's may be turned off in Home Assistant, which then has no state for it.
 export function findDevices(hass){
-    const found=[];
-    for(const id of Object.keys(hass?.states??{})){const m=/^text\.([a-z0-9_]+)_software_zone_1_config$/.exec(id);if(m)found.push(m[1]);}
-    return found;
+    const found=new Set();
+    for(const id of Object.keys(hass?.states??{})){const m=/^text\.([a-z0-9_]+)_software_zone_[1-8]_config$/.exec(id);if(m)found.add(m[1]);}
+    return [...found];
 }
 export const findDevice=hass=>findDevices(hass)[0]??null;
-// FP400s in the entity registry. Zigbee2MQTT gives each entity the fixed unique ID <ieee>_<key>_zigbee2mqtt, so this
-// finds the card's entities even after Home Assistant renamed them (for example when the device was renamed).
+// FP400s in the entity registry. Zigbee2MQTT gives each entity the fixed unique ID <ieee>_<object_id>_<MQTT base topic>
+// (lib/extension/homeassistant.ts): the object_id is the key, with switch_ in front for a switch. This finds the card's
+// entities even after Home Assistant renamed them, on any base topic. A zone configuration tells the base topic, which
+// may hold _ and /. Each IEEE address and base topic is its own FP400, so a second Zigbee2MQTT's sensors never mix in.
 export function registryFp400s(entries){
-    const devices={};
-    for(const [entityId,e] of Object.entries(entries??{})){
-        const m=/^(0x[0-9a-f]{16})_(.+)_zigbee2mqtt$/.exec(e?.unique_id??'');if(!m)continue;
-        const device=devices[m[1]]??={ieee:m[1],deviceId:null,keys:{}};
+    const rows=Object.entries(entries??{}).map(([entityId,e])=>[entityId,e,/^(0x[0-9a-f]{16})_(.+)$/.exec(e?.unique_id??'')]).filter(([,,m])=>m),devices={};
+    for(const [entityId,,[,ieee,rest]] of rows){const z=/^software_zone_[1-8]_config_(.+)$/.exec(rest);if(z&&entityId.startsWith('text.'))devices[`${ieee} ${z[1]}`]??={ieee,baseTopic:z[1],deviceId:null,keys:{}};}
+    // The longest base topic first, so an ID ending in _zigbee2mqtt_upstairs goes to that topic and not to upstairs.
+    const byTopic=Object.values(devices).sort((a,b)=>b.baseTopic.length-a.baseTopic.length);
+    for(const [entityId,e,[,ieee,rest]] of rows){
+        const device=byTopic.find(d=>d.ieee===ieee&&rest.length>d.baseTopic.length+1&&rest.endsWith(`_${d.baseTopic}`));if(!device)continue;
+        const domain=entityId.split('.')[0],id=rest.slice(0,-device.baseTopic.length-1);
         if(e?.device_id)device.deviceId=e.device_id;
-        device.keys[`${entityId.split('.')[0]}.${m[2]}`]=entityId;
+        device.keys[`${domain}.${domain==='switch'?id.replace(/^switch_/,''):id}`]=entityId;
     }
-    return Object.values(devices).filter(d=>d.keys['text.software_zone_1_config'])
-        .map(d=>({...d,label:/^text\.([a-z0-9_]+)_software_zone_1_config$/.exec(d.keys['text.software_zone_1_config'])?.[1]??d.ieee}));
+    // Named after zone 1's entity ID, or the first zone's that Home Assistant has when zone 1 is turned off.
+    return Object.values(devices).map(d=>{const first=[1,2,3,4,5,6,7,8].map(n=>d.keys[`text.software_zone_${n}_config`]).find(Boolean);
+        return {...d,label:/^text\.([a-z0-9_]+)_software_zone_[1-8]_config$/.exec(first)?.[1]??d.ieee};});
 }
 export function clampBlock(r,y0=0){
     const c={x_min:Math.max(-400,r.x_min),x_max:Math.min(400,r.x_max),y_min:Math.max(y0,r.y_min),y_max:Math.min(y0+1000,r.y_max)};
@@ -233,7 +240,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     constructor(){
         super();this.attachShadow({mode:'open'});this.saved={};this.drafts={};this.base={};this.dirty=new Set();this.loaded=new Set();this.selected=null;this.mode='select';this.snap=50;this.view={x:-300,y:-50,width:600,height:600};this.limits=LIMITS;this.gridY0=0;this.saving=false;
         this.zoneMode='software';this.nativeTool='add';this.overwriteNative=new Set();this.panel='zones';this.areaType='interference';this.areaTool='add';this.pendingAreas=[];this.pendingClears=new Set();this.target=null;this.targetAt=null;this.forgetting=null;this.busy={};this.rotation=0;this.loadingGrace=15000;this.uid=`fp${Math.random().toString(36).slice(2)}`;
-        this.mqttBaseTopic='zigbee2mqtt';this.mqttFriendlyName=null;this.mqttGeneration=0;
+        this.mqttBaseTopic=null;this.mqttFriendlyName=null;this.mqttGeneration=0;
         this.mqttKey=null;this.mqttTopic=null;this.mqttConnection=null;this.mqttUnsub=null;
         this.mqttFailedKey=null;this.mqttFailedConnection=null;this.liveTracking=null;
     }
@@ -242,9 +249,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     setConfig(config){
         const device=config.device==null||config.device===''?null:String(config.device).toLowerCase();
         if(device!==null&&!/^[a-z0-9_]+$/.test(device))throw new Error('device must be the start of your FP400 entity IDs, for example living_room_fp400 or 0x54ef440000000001.');
-        const mqttBaseTopic=config.mqtt_base_topic==null?'zigbee2mqtt':String(config.mqtt_base_topic).trim().replace(/\/+$/,'');
+        const mqttBaseTopic=config.mqtt_base_topic==null?null:String(config.mqtt_base_topic).trim().replace(/\/+$/,'');
         const mqttFriendlyName=config.mqtt_friendly_name==null?null:String(config.mqtt_friendly_name);
-        if(!mqttBaseTopic||/[#+]/.test(mqttBaseTopic))throw new Error('mqtt_base_topic must be non-empty and must not contain MQTT wildcards.');
+        if(mqttBaseTopic!==null&&(!mqttBaseTopic||/[#+]/.test(mqttBaseTopic)))throw new Error('mqtt_base_topic must be non-empty and must not contain MQTT wildcards.');
         if(mqttFriendlyName!==null&&(!mqttFriendlyName.trim()||/[#+]/.test(mqttFriendlyName)))throw new Error('mqtt_friendly_name must be non-empty and must not contain MQTT wildcards.');
         this.mqttBaseTopic=mqttBaseTopic;this.mqttFriendlyName=mqttFriendlyName;
         this.config={...config,device};this.resolvedAt=0;this.resolveDevice();this.watchedFor=undefined;if(!this.mounted)this.mount();if(this._hass)this.sync();
@@ -259,8 +266,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const wanted=this.config?.device??null,before=this.fp?.label;
         if(!this._hass?.states){this.fp=wanted?{label:wanted,keys:null}:null;return;}
         const found=this.candidates();this.resolvedAt=Date.now();
-        const named=c=>c.ieee===wanted||c.label===wanted||Boolean(c.keys&&Object.values(c.keys).some(id=>id.slice(id.indexOf('.')+1).startsWith(`${wanted}_`)));
-        const hit=wanted?found.find(named):found[0],missing=Boolean(wanted)&&!hit&&found.length>0;
+        // An exact IEEE address or name beats any other FP400 (device: office is never office_desk). Else an FP400 with an
+        // entity ID that is just <device>_<key> (zone 1 renamed, so its name is the IEEE address), if only one has one.
+        const named=found.filter(c=>c.keys&&Object.entries(c.keys).some(([k,id])=>id===`${k.slice(0,k.indexOf('.'))}.${wanted}_${k.slice(k.indexOf('.')+1)}`));
+        const hit=!wanted?found[0]:found.find(c=>c.ieee===wanted)??found.find(c=>c.label===wanted)??(named.length===1?named[0]:undefined),missing=Boolean(wanted)&&!hit&&found.length>0;
         this.fp=hit??(missing&&found.length===1?found[0]:wanted?{label:wanted,keys:null}:null);
         this.deviceNote=!missing?null:found.length===1
             ?tr('This card is set to device: {wanted}, which Home Assistant doesn\'t have (was the sensor renamed?). Showing {found} instead. Remove device: from the card, or change it.',{wanted,found:found[0].label})
@@ -275,7 +284,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         try{
             const mqtt=Object.values(entities).filter(e=>e.platform==='mqtt'),get=ids=>this._hass.callWS({type:'config/entity_registry/get_entries',entity_ids:ids});
             const texts=await get(mqtt.filter(e=>e.entity_id.startsWith('text.')).map(e=>e.entity_id));
-            const devices=new Set(Object.values(texts).filter(e=>/_software_zone_1_config_zigbee2mqtt$/.test(e?.unique_id??'')).map(e=>e.device_id));
+            // Any zone's configuration on any base topic marks an FP400 (zone 1's may be turned off).
+            const devices=new Set(Object.values(texts).filter(e=>/^0x[0-9a-f]{16}_software_zone_[1-8]_config_./.test(e?.unique_id??'')).map(e=>e.device_id));
             if(devices.size)registry=registryFp400s(await get(mqtt.filter(e=>devices.has(e.device_id)).map(e=>e.entity_id)));
         }catch{/* entity IDs are guessed from the usual names */}
         if(this.registryFor!==entities)return; // a newer read is under way
@@ -322,10 +332,12 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         }
         this.modeChosen=!this.registryPending&&Boolean(this.savedZones(this.zoneMode));
     }
-    // The saved zones of one kind by number (null: none); undefined until all eight are known. An unreadable one is left out.
+    // The saved zones of one kind by number (null: none); undefined until all eight are known. An unreadable one is left out,
+    // and so is one that Home Assistant doesn't have.
     savedZones(kind){
-        const zones={};
+        const zones={},off=this.offZones(kind);
         for(let id=1;id<=8;id++){
+            if(off.includes(id))continue;
             const raw=this.state('text',`${kind}_zone_${id}_config`);
             if([undefined,'unknown','unavailable'].includes(raw))return undefined;
             try{zones[id]=kind==='native'?normalizeNativeZone(raw):normalizeZone(raw);}catch{/* sync() says so */}
@@ -341,7 +353,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(this.mounted&&this.builtIn!==language&&!this.drag)this.build();
         if(value.entities&&value.callWS&&value.entities!==this.registryFor)this.loadRegistry(value.entities);
         // Look again if our FP400's entities are missing, at most every 5 s: scanning every entity is not free.
-        if((!this.fp||value.states?.[this.entity('text','software_zone_1_config')]===undefined)&&Date.now()-(this.resolvedAt??0)>5000)this.resolveDevice();
+        if((!this.fp||[1,2,3,4,5,6,7,8].every(n=>value.states?.[this.entity('text',`software_zone_${n}_config`)]===undefined))&&Date.now()-(this.resolvedAt??0)>5000)this.resolveDevice();
         if(!this.device){this.notice(tr('No FP400 found. Install the Zigbee2MQTT converter (see the README) or set device: in the card.'),'error');return;}
         if(this.watchedFor!==this.fp){this.watchedFor=this.fp;this.watched=this.watchedEntities();this.seen=null;}
         let changed=!this.seen;this.seen??=new Map();
@@ -361,12 +373,13 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     get hass(){return this._hass;}
     // The HA device's discovery name is normally Zigbee2MQTT's MQTT friendly name.
     // Do NOT use name_by_user, which reflects only the user's HA rename. Advanced
-    // Zigbee2MQTT setups can override the topic with mqtt_friendly_name.
+    // Zigbee2MQTT setups can override the topic with mqtt_friendly_name. The base topic is the card's mqtt_base_topic,
+    // else the one in the FP400's unique IDs, so a second Zigbee2MQTT's sensor is heard on its own topic.
     mqttDeviceTopic(){
-        const haName=this.fp?.deviceId&&this._hass?.devices?.[this.fp.deviceId]?.name;
+        const haName=this.fp?.deviceId&&this._hass?.devices?.[this.fp.deviceId]?.name,base=this.mqttBaseTopic??this.fp?.baseTopic??'zigbee2mqtt';
         const friendly=this.mqttFriendlyName??(typeof haName==='string'&&haName?haName:this.device);
-        if(typeof friendly!=='string'||!friendly.trim()||/[#+]/.test(friendly))return null;
-        return `${this.mqttBaseTopic}/${friendly}`;
+        if(typeof friendly!=='string'||!friendly.trim()||/[#+]/.test(friendly)||/[#+]/.test(base))return null;
+        return `${base}/${friendly}`;
     }
     stopTrackingSubscription(){
         this.mqttGeneration=(this.mqttGeneration??0)+1;
@@ -432,7 +445,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(this.mqttFailedKey||!this._hass?.connection?.subscribeMessage)return tr('Live MQTT is unavailable. Check the HA MQTT integration or enable these entities: {names}.',{names});
         return null;
     }
-    connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted)this.renderLive();},1000);if(this.mounted)this.resizeObs?.observe(this.svg);void this.ensureTrackingSubscription();}
+    connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted){this.offCheck();this.renderLive();}},1000);if(this.mounted)this.resizeObs?.observe(this.svg);void this.ensureTrackingSubscription();}
     disconnectedCallback(){clearInterval(this.clock);this.clock=null;clearTimeout(this.learnTimer);clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.resizeObs?.disconnect();this.stopTrackingSubscription();}
     entity(domain,key){return this.fp?.keys?.[`${domain}.${key}`]??`${domain}.${this.device}_${key}`;}
     state(domain,key){return this._hass?.states?.[this.entity(domain,key)]?.state;}
@@ -497,9 +510,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
                 if(this.unreadable[id]!==raw){this.unreadable[id]=raw;this.notice(tr('Zone {id} has an unreadable saved setting. It has not been replaced.',{id}),'error');}
             }
         }
-        if(!this.firstFit && this.loaded.size===8){
-            this.firstFit=true;this.lastProblem=null;this.view=fitView(this.mapPoints(),this.rotation,this.limits);this.selected=Number(Object.keys(this.drafts).find(id=>this.drafts[id]))||null;changed=true;this.notice(this.deviceNote??tr('All changes are saved.'),this.deviceNote?'error':'');
-        }
+        if(!this.firstFit && this.zonesKnown){
+            const note=this.deviceNote??this.offNote();this.offShown=this.deviceNote?null:note;
+            this.firstFit=true;this.lastProblem=null;this.view=fitView(this.mapPoints(),this.rotation,this.limits);this.selected=Number(Object.keys(this.drafts).find(id=>this.drafts[id]))||null;changed=true;this.notice(note??tr('All changes are saved.'),note?'error':'');
+        }else this.offCheck();
         const areas=Object.keys(AREAS).map(t=>`${this.areaMask(t)}${this.areaReady(t)}${this.available('text',`${t}_zone_remove`)}`).join();
         if(areas!==this.lastAreas){this.lastAreas=areas;changed=true;}
         // The result time comes from the server's clock, so watch for it to change rather than comparing clocks.
@@ -532,11 +546,11 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(action==='forget-target'){this.forgetTarget(this.target);return;}
         if(action==='discard'){for(const id of this.dirty)this.drafts[id]=clone(this.saved[id]);this.dirty.clear();this.base={};this.overwriteNative.clear();this.pendingAreas=[];this.pendingClears.clear();this.mode='select';this.notice(tr('Changes discarded.'));}
         else if(action==='native-paint'){if(!this.nativeEditable(this.selected))return;this.nativeTool=el.dataset.tool;this.mode='native-paint';this.notice(this.nativeTool==='remove'?tr('Drag to erase 0.5 m cells. Save to apply.'):tr('Drag to paint 0.5 m cells. Save to apply.'));}
-        else if(action==='draw'){if(this.mode==='draw'){this.mode='select';this.render();return;}if(this.loaded.size!==8){this.notice(tr('Wait for all eight zone controls to connect.'),'error');return;}if(this.freeId()===null){this.notice(tr('All eight zones are in use. Delete a zone to make room.'),'error');return;}this.mode='draw';this.target=null;this.notice(tr('Drag across the grid to draw a zone. Nothing changes until you save.'));}
+        else if(action==='draw'){if(this.mode==='draw'){this.mode='select';this.render();return;}if(!this.zonesKnown){this.notice(tr('Wait for all eight zone controls to connect.'),'error');return;}if(this.freeId()===null){this.notice(tr('All eight zones are in use. Delete a zone to make room.'),'error');return;}this.mode='draw';this.target=null;this.notice(tr('Drag across the grid to draw a zone. Nothing changes until you save.'));}
         else if(action==='areas'){
             if(this.mode==='areas'){this.cancelAreas();return;}
             const ready=Object.keys(AREAS).filter(t=>this.areaReady(t));
-            if(!ready.length){this.notice(tr('Area controls are missing. Update the FP400 converter in Zigbee2MQTT.'),'error');return;}
+            if(!ready.length){this.notice(this.needsNewerGrid()?tr('On the ceiling, areas need the newer converter. Update the FP400 converter in Zigbee2MQTT.'):tr('Area controls are missing. Update the FP400 converter in Zigbee2MQTT.'),'error');return;}
             if(!ready.includes(this.areaType))this.areaType=ready[0];
             this.mode='areas';this.selected=null;this.target=null;this.panel='zones';this.notice(this.areaHelp());
         }
@@ -574,11 +588,39 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const n=this.pendingAreas.length+this.pendingClears.size;this.pendingAreas=[];this.pendingClears.clear();this.mode='select';
         this.notice(n?trn(n,'{n} unsaved area edit removed.','{n} unsaved area edits removed.'):tr('Areas closed.'));this.render();
     }
+    // Converter 0.6.3 and older put a ceiling sensor's area cells 5 m off (#19), and 0.6.4 added no entity to tell them
+    // apart: people_only (0.7) is the first. Painting areas with an older one would mark cells 5 m from the drawing. A
+    // people_only entity turned off in Home Assistant looks the same, and gets the same answer.
+    needsNewerGrid(){return this.gridY0!==0&&this.state('switch','people_only')===undefined;}
     // An area type can be edited when its controls exist and its current mask is known.
-    areaReady(type){return this.available('text',`${type}_zone_add`)&&this.available('text',`${type}_clear`)&&maskBits(this.areaMask(type))!==null;}
+    areaReady(type){return !this.needsNewerGrid()&&this.available('text',`${type}_zone_add`)&&this.available('text',`${type}_clear`)&&maskBits(this.areaMask(type))!==null;}
     areaMask(type){return this.trackingValue(`${type}_mask_hex`)??this.state('text',`${type}_mask_hex`);}
     draftBits(type){return draftMask(maskBits(this.areaMask(type)),this.pendingClears.has(type),this.pendingAreas.filter(o=>o.type===type),this.gridY0);}
-    freeId(){for(let id=1;id<=8;id++)if(this.loaded.has(id)&&!this.drafts[id]&&(!this.native||(this.nativeStatus(id)==='ready'&&this.nativeEditable(id))))return id;return null;}
+    freeId(){const off=this.offZones();for(let id=1;id<=8;id++)if(this.loaded.has(id)&&!off.includes(id)&&!this.drafts[id]&&(!this.native||(this.nativeStatus(id)==='ready'&&this.nativeEditable(id))))return id;return null;}
+    // Zones whose configuration Home Assistant doesn't have while it has the others': turned off there (it then keeps no
+    // state), or removed in Zigbee2MQTT. They are left out, so they can't hold up the rest. Known once the registry was read,
+    // and only once the same ones stayed away for loadingGrace: while discovery is still arriving, they come a moment later.
+    offZones(kind=this.zoneMode){
+        const off=[1,2,3,4,5,6,7,8].filter(id=>this.state('text',`${kind}_zone_${id}_config`)===undefined),key=`${this.device} ${off}`;
+        this.absent??={};if(!off.length||off.length===8){delete this.absent[kind];return [];}
+        if(this.absent[kind]?.key!==key)this.absent[kind]={key,at:Date.now()};
+        return !this.registryPending&&Date.now()-this.absent[kind].at>this.loadingGrace?off:[];
+    }
+    // Every zone is known, apart from those Home Assistant doesn't have.
+    get zonesKnown(){const off=this.offZones();return this.loaded.size===8||(off.length>0&&[1,2,3,4,5,6,7,8].every(id=>this.loaded.has(id)||off.includes(id)));}
+    offNote(){
+        const off=this.offZones();if(!off.length)return null;
+        const names=off.map(id=>this.entity('text',this.zoneKey(id,'config'))).join(', ');
+        return trn(off.length,'Zone {ids} is left out: {names} is turned off or missing in Home Assistant. Turn it on to use this zone.','Zones {ids} are left out: {names} are turned off or missing in Home Assistant. Turn them on to use these zones.',{ids:off.join(', '),names});
+    }
+    // Run by the clock too, as zones count as off only after a while: then the first fit can go ahead. Later the message
+    // follows a zone turned on or off, but it replaces only what offNote() said.
+    offCheck(){
+        if(!this.firstFit){if(this.zonesKnown&&this._hass&&this.device)this.sync();return;}
+        const note=this.offNote();if(this.deviceNote||this.saving||note===this.offShown)return;
+        const ours=this.offShown&&this.shadowRoot.querySelector('#message')?.textContent===this.offShown;this.offShown=note;
+        if(note)this.notice(note,'error');else if(ours)this.notice(this.dirty.size?trn(this.dirty.size,'{n} zone with unsaved changes.','{n} zones with unsaved changes.'):tr('All changes are saved.'));
+    }
     point(event){const p=this.svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const m=this.svg.getScreenCTM();if(!m)return {x:0,y:0};const v=p.matrixTransform(m.inverse());return {x:v.x,y:-v.y};}
     pointerDown(event){
         // A second finger (or a palm) must not take over a drag that is already running.
@@ -826,7 +868,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         }
         // Rows are rebuilt only when names or selection change; live status updates in place, so clicks are never lost.
         const list=this.shadowRoot.querySelector('#zone-list');
-        const empty=this.loaded.size<8?`<div class="empty">${escapeHTML(this.lastProblem??tr('Loading your saved zones…'))}</div>`:`<div class="empty">${tr('Your room is a blank canvas.<br>Choose <b>Draw zone</b> to add your first area.')}</div>`;
+        const empty=!this.zonesKnown?`<div class="empty">${escapeHTML(this.lastProblem??tr('Loading your saved zones…'))}</div>`:`<div class="empty">${tr('Your room is a blank canvas.<br>Choose <b>Draw zone</b> to add your first area.')}</div>`;
         setHtml(list,rows.map(r=>`<button class="zone-row ${r.id===this.selected?'selected':''}" style="--zone-color:${COLORS[r.id-1]}" data-zone="${r.id}" ${this.saving?'disabled':''}><span class="swatch"></span><span class="zone-info"><strong>${escapeHTML(r.name)}</strong><small></small></span><span class="dot"></span></button>`).join('')||empty);
         for(const r of rows){const row=list.querySelector(`[data-zone="${r.id}"]`),small=row.querySelector('small');if(small.textContent!==r.status)small.textContent=r.status;row.querySelector('.dot').hidden=!r.dot;}
         this.shadowRoot.querySelector('#zone-count').textContent=`${rows.filter(r=>r.z).length} / 8`;
@@ -860,7 +902,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const types=Object.entries(AREAS).map(([type,a])=>{
             const ready=this.areaReady(type),saved=maskBits(this.areaMask(type)),draft=this.draftBits(type);
             const changed=saved&&(draft.size!==saved.size||[...draft].some(b=>!saved.has(b)));
-            const status=ready?`${trn(draft.size,'{n} cell','{n} cells')}${changed?` · ${tr('unsaved')}`:''}`:this.available('text',`${type}_zone_add`)?tr('Waiting for the sensor'):tr('Needs the newer converter');
+            const status=ready?`${trn(draft.size,'{n} cell','{n} cells')}${changed?` · ${tr('unsaved')}`:''}`:this.available('text',`${type}_zone_add`)&&!this.needsNewerGrid()?tr('Waiting for the sensor'):tr('Needs the newer converter');
             return `<button class="area-type${type===this.areaType?' selected':''}" data-action="area-type" data-type="${type}" style="--area-color:${a.color}" ${ready&&!this.saving?'':'disabled'}><span class="swatch"></span><span class="zone-info"><strong>${tr(a.label)}</strong><small>${status}</small></span></button>`;
         }).join('');
         const a=AREAS[this.areaType],clearing=this.pendingClears.has(this.areaType),cells=maskBits(this.areaMask(this.areaType))?.size??0,canErase=this.available('text',`${this.areaType}_zone_remove`);
@@ -984,11 +1026,12 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.shadowRoot.querySelector('#snap').value=String(this.native?50:this.snap);
         const drawBtn=this.shadowRoot.querySelector('[data-action="draw"]');
         drawBtn.classList.toggle('active',this.mode==='draw');
-        drawBtn.disabled=this.saving||this.loaded.size!==8||(this.mode!=='draw'&&this.freeId()===null);
+        drawBtn.disabled=this.saving||!this.zonesKnown||(this.mode!=='draw'&&this.freeId()===null);
         drawBtn.textContent=this.mode==='draw'?`✕ ${tr('Cancel draw')}`:`＋ ${tr('Draw zone')}`;
         const areasBtn=this.shadowRoot.querySelector('[data-action="areas"]');
         areasBtn.classList.toggle('active',this.mode==='areas');
-        areasBtn.disabled=this.saving||(this.mode!=='areas'&&!Object.keys(AREAS).some(t=>this.areaReady(t)));
+        // Areas a ceiling sensor can't paint yet keep the button, so a click says why.
+        areasBtn.disabled=this.saving||(this.mode!=='areas'&&!Object.keys(AREAS).some(t=>this.areaReady(t)||(this.needsNewerGrid()&&this.available('text',`${t}_zone_add`))));
         areasBtn.textContent=this.mode==='areas'?`✕ ${tr('Cancel areas')}`:`▦ ${tr('Areas')}`;
         this.shadowRoot.querySelector('header [data-action="settings"]').classList.toggle('active',this.panel==='settings');
         this.shadowRoot.querySelector('.sidebar').classList.toggle('show-settings',this.panel==='settings');
@@ -1320,6 +1363,9 @@ export const TRANSLATIONS={
         '{n} cells':'{n} celle',
         'Waiting for the sensor':'In attesa del sensore',
         'Needs the newer converter':'Serve il converter più recente',
+        'On the ceiling, areas need the newer converter. Update the FP400 converter in Zigbee2MQTT.':'Sul soffitto le aree richiedono il converter più recente. Aggiorna il converter FP400 in Zigbee2MQTT.',
+        'Zone {ids} is left out: {names} is turned off or missing in Home Assistant. Turn it on to use this zone.':'La zona {ids} è esclusa: in Home Assistant l\'entità {names} è disattivata o non esiste. Attivala per usare questa zona.',
+        'Zones {ids} are left out: {names} are turned off or missing in Home Assistant. Turn them on to use these zones.':'Le zone {ids} sono escluse: in Home Assistant le entità {names} sono disattivate o non esistono. Attivale per usare queste zone.',
         'AREAS':'AREE',
         'Drag on the map in 0.5 m cells. Click a dashed shape to undo it. Nothing changes until you save.':'Trascina sulla mappa, a celle da 0,5 m. Clicca una forma tratteggiata per annullarla. Non cambia nulla finché non salvi.',
         'Undo clear':'Annulla cancellazione',

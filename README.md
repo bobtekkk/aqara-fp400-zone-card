@@ -79,7 +79,6 @@ Or in YAML:
 ```yaml
 type: custom:fp400-zone-card
 device: living_room_fp400 # optional
-mqtt_base_topic: zigbee2mqtt # optional
 mqtt_friendly_name: living_room_fp400 # optional topic override
 ```
 
@@ -105,8 +104,10 @@ Lovelace. The card uses the Zigbee2MQTT discovery name from `hass.devices[device
 to find the device topic. Renaming the device *within HA* does not change that name.
 No subscription to the potentially huge `zigbee2mqtt/bridge/devices` list is needed.
 If Zigbee2MQTT uses an HA discovery name different from its MQTT friendly name,
-set `mqtt_friendly_name` explicitly in the card YAML. Use `mqtt_base_topic` if
-Zigbee2MQTT is configured with a custom MQTT base topic.
+set `mqtt_friendly_name` explicitly in the card YAML. The card reads Zigbee2MQTT's
+MQTT base topic from the sensor's unique IDs, so a custom base topic or a second
+Zigbee2MQTT instance needs no setting. Leave `mqtt_base_topic` out unless you need
+to override the base topic the card found.
 
 **Non-admin dashboard users:** Ordinary zone automations, configuration controls
 and the Areas editor continue to work with their enabled HA entities. To show
