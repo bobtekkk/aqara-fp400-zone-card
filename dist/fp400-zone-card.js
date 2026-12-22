@@ -126,14 +126,15 @@ export function moveRectangle(zone,dx,dy,step=50,box=LIMITS) {
 // Dots from targets_xy ("id:x:y;..."). Converter 0.7+ also sends tracking_targets over MQTT, which says for each dot
 // whether it moves, what the sensor thinks it is, and whether zones ignore it. The rest of it is diagnostics.
 export function parseTargets(value,details) {
-    if(!value || value==='none')return [];
-    const known=new Map((Array.isArray(details)?details:[]).map(d=>[d?.id,d]));
-    return value.split(';').flatMap(item=>{
+    if(typeof value!=='string' || value==='none')return [];
+    // The sensor tracks at most 10 dots; more can only come from a broken message.
+    const known=new Map((Array.isArray(details)?details.slice(0,32):[]).map(d=>[d?.id,d]));
+    return value.split(';',32).flatMap(item=>{
         const parts=item.split(':').map(Number);
         if(parts.length!==3 || !parts.every(Number.isFinite))return [];
         const t={id:parts[0],x:parts[1],y:parts[2]},d=known.get(t.id);
         if(typeof d?.moving==='boolean')t.moving=d.moving;
-        if(Object.hasOwn(KINDS,d?.type))t.type=d.type;
+        if(typeof d?.type==='string'&&Object.hasOwn(KINDS,d.type))t.type=d.type;
         if(d?.ignored===true)t.ignored=true;
         return [t];
     });
@@ -336,7 +337,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     // Home Assistant hands over a new hass object for every entity change in the house; only ours matter.
     set hass(value){
         this._hass=value;useLanguage(value?.locale?.language??value?.language);if(!this.config)return;
-        if(this.mounted&&this.builtIn!==language)this.build();
+        // Not during a drag: the map under the pointer would go, and the drag with it. It is built when the drag ends.
+        if(this.mounted&&this.builtIn!==language&&!this.drag)this.build();
         if(value.entities&&value.callWS&&value.entities!==this.registryFor)this.loadRegistry(value.entities);
         // Look again if our FP400's entities are missing, at most every 5 s: scanning every entity is not free.
         if((!this.fp||value.states?.[this.entity('text','software_zone_1_config')]===undefined)&&Date.now()-(this.resolvedAt??0)>5000)this.resolveDevice();
@@ -394,9 +396,12 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
                 if(!keys.length)return;
                 const next={...this.liveTracking};let editorChanged=false,positionsChanged=false;
                 for(const key of keys){
+                    // Zigbee2MQTT sends short text (or null) and one list of at most 10 dots; anything else is dropped, so a
+                    // malformed message cannot break drawing or freeze the tab.
+                    const raw=data[key],value=key==='tracking_targets'?(Array.isArray(raw)?raw.slice(0,32):null):typeof raw==='string'&&raw.length<=1000?raw:null;
                     // tracking_targets is a new array in every payload, so values are compared as text.
-                    if(JSON.stringify(next[key])===JSON.stringify(data[key]))continue;
-                    next[key]=data[key];
+                    if(JSON.stringify(next[key])===JSON.stringify(value))continue;
+                    next[key]=value;
                     if(key.endsWith('_mask_hex')||key==='learning_result_time')editorChanged=true;
                     else positionsChanged=true;
                 }
@@ -482,6 +487,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
                     this.saved[id]=z;this.loaded.add(id);changed=true;
                     if(!this.dirty.has(id))this.drafts[id]=clone(z);
                 }
+                // A save confirmed after the wait was ours: it becomes the baseline, so a newer edit is no conflict.
+                const key=this.entity('text',this.zoneKey(id,'config'));
+                if(this.unconfirmed?.[key]?.some(v=>this.same(z,v))){delete this.unconfirmed[key];if(this.dirty.has(id))this.base[id]=clone(z);}
                 // A late confirmation can arrive as a status-only update after the configuration.
                 if(this.dirty.has(id)&&!this.saving&&this.same(z,this.drafts[id])&&(!this.native||this.nativeStatus(id)==='ready')){this.dirty.delete(id);delete this.base[id];this.overwriteNative.delete(id);changed=true;this.notice(tr('Zone {id} was saved after all.',{id}),'success');}
             }catch {
@@ -502,11 +510,18 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.renderMap();this.renderLive();this.renderButtons();
     }
     targets(){return parseTargets(this.trackingValue('targets_xy'),this.liveTracking?.tracking_targets);}
-    fresh(){const time=Date.parse(this.trackingValue('tracking_last_update'));return ['valid','partial'].includes(this.trackingValue('tracking_status')) && Number.isFinite(time) && Date.now()-time<30000;}
+    // Fresh: a new report reached this browser in the last 30 s. Its time stamp comes from the Zigbee2MQTT host, whose clock
+    // can be off from this one, so only the first stamp seen is judged by it (an old one never looks new).
+    fresh(){
+        const value=this.trackingValue('tracking_last_update'),seen=this.reportSeen;
+        if(!seen||seen.value!==value){const time=typeof value==='string'?Date.parse(value):NaN;this.reportSeen={value,time,at:Number.isFinite(seen?.time)?Date.now():Math.min(Date.now(),time)};}
+        return ['valid','partial'].includes(this.trackingValue('tracking_status')) && Number.isFinite(this.reportSeen.time) && Date.now()-this.reportSeen.at<30000;
+    }
     // A zone shows a state whenever the converter has one (fresh positions, or held by the sensor's own presence).
     zoneLive(id){return this.native?this.nativeStatus(id)==='ready'&&['on','off'].includes(this.state('binary_sensor',this.zoneKey(id,'occupancy'))):this.state('binary_sensor',`software_zone_${id}_available`)==='on';}
     notice(text,type=''){if(!this.mounted)return;this.noticed=true;const el=this.shadowRoot.querySelector('#message');el.textContent=text;el.className=`message ${type}`;}
-    mark(id,z){if(!this.dirty.has(id))this.base[id]=clone(this.saved[id]);this.drafts[id]=z;if(this.same(z,this.saved[id])){this.dirty.delete(id);delete this.base[id];}else this.dirty.add(id);this.notice(this.dirty.size?trn(this.dirty.size,'{n} zone with unsaved changes.','{n} zones with unsaved changes.'):tr('All changes are saved.'));}
+    // Checked before it is kept, so a shape that is not a valid zone never becomes the draft.
+    mark(id,z){const unchanged=this.same(z,this.saved[id]);if(!this.dirty.has(id))this.base[id]=clone(this.saved[id]);this.drafts[id]=z;if(unchanged){this.dirty.delete(id);delete this.base[id];}else this.dirty.add(id);this.notice(this.dirty.size?trn(this.dirty.size,'{n} zone with unsaved changes.','{n} zones with unsaved changes.'):tr('All changes are saved.'));}
     action(action,el){
         if(action==='zone-mode'){this.switchZones();return;}
         if(action==='settings'){this.panel=this.panel==='settings'?'zones':'settings';this.render();return;}
@@ -625,10 +640,11 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             z=moveRectangle(d.original,b.x-a.x,b.y-a.y,this.snap,rangeBox(d.original.rotation??0,this.limits));
         }else {
             z=clone(d.original);const snap=v=>this.snap?Math.round(v/this.snap)*this.snap:v,q=turn(p,d.turn),box=rangeBox(z.rotation??0,this.limits);
-            if(d.corner.includes('w'))z.x_min=clamp(snap(q.x),box.x_min,z.x_max-10);
-            if(d.corner.includes('e'))z.x_max=clamp(snap(q.x),z.x_min+10,box.x_max);
-            if(d.corner.includes('n'))z.y_max=clamp(snap(q.y),z.y_min+10,box.y_max);
-            if(d.corner.includes('s'))z.y_min=clamp(snap(q.y),box.y_min,z.y_max-10);
+            // An edge stays on the map, but one already outside it may stay where it is, so a zone off the map keeps a size.
+            if(d.corner.includes('w'))z.x_min=clamp(snap(q.x),Math.min(box.x_min,z.x_min),z.x_max-10);
+            if(d.corner.includes('e'))z.x_max=clamp(snap(q.x),z.x_min+10,Math.max(box.x_max,z.x_max));
+            if(d.corner.includes('n'))z.y_max=clamp(snap(q.y),z.y_min+10,Math.max(box.y_max,z.y_max));
+            if(d.corner.includes('s'))z.y_min=clamp(snap(q.y),Math.min(box.y_min,z.y_min),z.y_max-10);
         }
         this.mark(d.id,z);this.renderMap();this.renderButtons();
     }
@@ -636,6 +652,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(!this.drag||event.pointerId!==this.drag.pointer)return;
         const d=this.drag;this.drag=null;this.svg.classList.remove('panning');
         if(this.svg.hasPointerCapture(event.pointerId))this.svg.releasePointerCapture(event.pointerId);
+        if(this.builtIn!==language)this.build(); // the language changed during the drag
         if(d.kind==='pan'){if(!d.moved&&(this.selected!==null||this.target!==null)){this.selected=null;this.target=null;this.render();}return;}
         if(d.kind==='area-draw'){
             if(!cancel&&d.rect)this.pendingAreas.push({type:this.areaType,op:this.areaTool,rect:d.rect,...(this.rotation?{rotation:this.rotation}:{})});
@@ -663,13 +680,15 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     }
     keyDown(event){
         if(this.saving)return;
+        // Esc in a field (Settings, zone details) belongs to that field: it must not throw unsaved edits away.
+        if(event.key==='Escape'&&event.target?.closest?.('input,select,textarea'))return;
         if(event.key==='Escape'){
             const d=this.drag;
             if(d){
                 this.drag=null;this.svg.classList.remove('panning');
                 if(['draw','move','resize','native-paint'].includes(d.kind))this.mark(d.id,d.original);
                 if(d.kind==='draw')this.selected=d.prevSelected;
-                this.render();return;
+                if(this.builtIn!==language)this.build();else this.render();return; // build() draws it all
             }
             if(this.mode==='areas'){this.cancelAreas();return;}
             this.mode='select';this.target=null;this.render();return;
@@ -703,7 +722,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
                 if(field==='absence_timeout')z.absence_timeout=value;
             }
             normalizeZone(z);const box=rangeBox(z.rotation??0,this.limits);
-            if(z.x_min<box.x_min||z.x_max>box.x_max||z.y_min<box.y_min||z.y_max>box.y_max)throw new Error(tr('Keep this rectangle within the sensor\'s range shown on the map.'));
+            // Only a new size or place must fit the map: a zone left outside it (mounting changed) can still be renamed.
+            if(['width','depth','x','y'].includes(field)&&(z.x_min<box.x_min||z.x_max>box.x_max||z.y_min<box.y_min||z.y_max>box.y_max))throw new Error(tr('Keep this rectangle within the sensor\'s range shown on the map.'));
             this.mark(id,z);this.render();
         }catch(error){this.notice(error.message,'error');this.renderInspector();}
     }
@@ -1029,6 +1049,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(this.native&&this.nativeTimeoutBusy()){this.notice(tr('Wait for the sensor to confirm the zone empty delay.'),'error');return;}
         if(this.saving||(!this.dirty.size&&!this.pendingAreas.length&&!this.pendingClears.size))return;
         const ids=[...this.dirty].sort(),completed=[],kind=this.zoneMode;let areasDone=0;
+        // Area edits are kept in centimetres: after a mounting change one can lie wholly outside the sensor grid. It cannot
+        // be sent, so it is dropped, and the user is told rather than shown 'Saved'.
+        const fits=this.pendingAreas.filter(o=>opBits(o,this.gridY0).length),dropped=this.pendingAreas.length-fits.length;this.pendingAreas=fits;
+        const droppedNote=dropped?trn(dropped,'{n} area edit was dropped: after the mounting change it is outside the sensor grid, so it cannot be saved.','{n} area edits were dropped: after the mounting change they are outside the sensor grid, so they cannot be saved.'):'';
         try{
             const nativeValues={};
             for(const id of ids){
@@ -1045,15 +1069,17 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             this.saving=true;this.render();
             for(const id of ids){
                 const z=clone(this.drafts[id]),old=this.saved[id];this.notice(z?tr('Saving {label}…',{label:z.name}):tr('Saving zone {id} removal…',{id}));
-                const before=this._hass.states?.[this.entity('sensor',`native_zone_${id}_status`)];
-                await this._hass.callService('text','set_value',{entity_id:this.entity('text',this.zoneKey(id,'config')),value:this.native?nativeValues[id]:z?JSON.stringify(z):'clear'});
+                const before=this._hass.states?.[this.entity('sensor',`native_zone_${id}_status`)],key=this.entity('text',this.zoneKey(id,'config'));
+                // Kept until confirmed: a write that lands after the wait is still ours (sync).
+                (this.unconfirmed??={})[key]=[...(this.unconfirmed[key]??[]),z];
+                await this._hass.callService('text','set_value',{entity_id:key,value:this.native?nativeValues[id]:z?JSON.stringify(z):'clear'});
                 if(this.native)await this.waitUntil(()=>{
                     const status=this._hass.states?.[this.entity('sensor',`native_zone_${id}_status`)];
                     if(status?.state==='error'&&status!==before)throw new Error(this.state('sensor',`native_zone_${id}_error`)||tr('Native zone {id} failed.',{id}));
                     return status?.state==='ready'&&this.loaded.has(id)&&this.same(this.saved[id],z);
                 },tr('Native zone {id} was not confirmed. Its unsaved edit is kept; check the connection and retry.',{id}),45000);
                 else await this.confirm(id,z);
-                this.dirty.delete(id);delete this.base[id];this.overwriteNative.delete(id);completed.push(id);
+                this.dirty.delete(id);delete this.base[id];delete this.unconfirmed[key];this.overwriteNative.delete(id);completed.push(id);
                 await this.nameEntities(kind,{[id]:z},{[id]:old});
             }
             for(const type of Object.keys(AREAS)){
@@ -1075,10 +1101,12 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
                 }
                 this.pendingAreas.shift();areasDone++;
             }
-            this.notice(areasDone?tr('Saved. The sensor now uses your areas.'):this.native?tr('Saved. Native zones are active on the sensor.'):tr('Saved. Your zones are active in Home Assistant.'),'success');
+            const done=completed.length+areasDone;
+            if(dropped)this.notice(`${done?`${tr('{n} saved.',{n:done})} `:''}${droppedNote}`,'error');
+            else this.notice(areasDone?tr('Saved. The sensor now uses your areas.'):this.native?tr('Saved. Native zones are active on the sensor.'):tr('Saved. Your zones are active in Home Assistant.'),'success');
         }catch(error){
             const done=completed.length+areasDone;
-            this.notice(`${done?`${tr('{n} saved.',{n:done})} `:''}${error.message ?? tr('Could not save. Your edits are kept.')}`,'error');
+            this.notice(`${done?`${tr('{n} saved.',{n:done})} `:''}${error.message ?? tr('Could not save. Your edits are kept.')}${dropped?` ${droppedNote}`:''}`,'error');
         }
         finally{this.saving=false;this.mode='select';this.render();}
     }
@@ -1089,6 +1117,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
 // is still used by the card and keeps its {name} parts, and lists the lines still missing.
 export const TRANSLATIONS={
     it:{
+        '{n} area edit was dropped: after the mounting change it is outside the sensor grid, so it cannot be saved.':'{n} modifica alle aree è stata scartata: con il nuovo montaggio è fuori dalla griglia del sensore, quindi non si può salvare.',
+        '{n} area edits were dropped: after the mounting change they are outside the sensor grid, so they cannot be saved.':'{n} modifiche alle aree sono state scartate: con il nuovo montaggio sono fuori dalla griglia del sensore, quindi non si possono salvare.',
         'AQARA FP400 · SPATIAL CONTROL':'AQARA FP400 · CONTROLLO SPAZIALE',
         'Room zones':'Zone della stanza',
         'Draw your room. Give every space its own presence sensor.':'Disegna la tua stanza. Dai a ogni spazio il suo sensore di presenza.',
