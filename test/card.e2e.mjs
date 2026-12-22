@@ -810,6 +810,89 @@ const scenarios = {
         check('NB10 a converter without people_only (before 0.7) gets no Bed zone box, since it would drop the type',await old.locator('fp400-zone-card input[data-field="bed"]').count()===0&&await old.locator('fp400-zone-card input[data-field="name"]').count()===1);
         noErrors('NB11',old);await old.close();
     },
+    async DEV1() { // audit 2026-12-22: device: office is office, never office_desk paired before it
+        const page = await open('?registry=1&prefix=office&other=office_desk&device=office&latency=50');
+        await page.waitForFunction(() => { const c = document.querySelector('fp400-zone-card'); return c.registryRead && c.loaded.size === 8; });
+        const r = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {device: c.device, ieee: c.fp?.ieee, zones: Object.values(c.drafts).filter(Boolean).map(z => z.name), message: c.shadowRoot.querySelector('#message').textContent, registry: c.registry?.map(d => d.label)}; });
+        check('DEV1.1 with office_desk listed first, device: office still shows office\'s own zones', r.device === 'office' && r.ieee === '0x54ef440000000001' && JSON.stringify(r.zones) === '["Desk","Bed"]' && JSON.stringify(r.registry) === '["office_desk","office"]' && !/doesn't have/.test(r.message), r);
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        await page.locator('fp400-zone-card input[data-field="name"]').fill('Office desk'); await page.locator('fp400-zone-card input[data-field="name"]').press('Enter');
+        await btn(page, 'save').click(); await waitIdle(page);
+        const call = await page.evaluate(() => window.__sim.calls.at(-1));
+        check('DEV1.2 and Save writes office\'s zone, not office_desk\'s', call.entity_id === 'text.office_software_zone_1_config' && /Office desk/.test(call.value), call);
+        noErrors('DEV1.3', page); await page.close();
+    },
+    async DEV2() { // audit 2026-12-22: two Zigbee2MQTT instances, and live dots on the sensor's own base topic
+        const page = await open('?registry=1&mqtt=1&prefix=upstairs&base=zigbee2mqtt_upstairs&friendly=Upstairs%20FP400&other=hall&device=upstairs&latency=50&tick=500');
+        await page.waitForFunction(() => { const c = document.querySelector('fp400-zone-card'); return c.registryRead && c.loaded.size === 8 && c.mqttTopic; });
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').shadowRoot.querySelectorAll('#targets .target[data-target]').length === 2, null, {timeout: 5000}).catch(() => {});
+        const r = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {device: c.device, base: c.fp?.baseTopic, zones: Object.values(c.drafts).filter(Boolean).map(z => z.name), message: c.shadowRoot.querySelector('#message').textContent, topic: c.mqttTopic, live: c.shadowRoot.querySelector('#live').textContent.trim(), registry: c.registry?.map(d => `${d.label}${d.baseTopic}`)}; });
+        check('DEV2.1 the FP400 on the second Zigbee2MQTT is found and shown, not the first one\'s', r.device === 'upstairs' && r.base === 'zigbee2mqtt_upstairs' && JSON.stringify(r.zones) === '["Desk","Bed"]' && !/doesn't have/.test(r.message) && JSON.stringify(r.registry) === '["hallzigbee2mqtt","upstairszigbee2mqtt_upstairs"]', r);
+        check('DEV2.2 its live dots come from its own base topic and Zigbee2MQTT name', r.topic === 'zigbee2mqtt_upstairs/Upstairs FP400' && r.live === 'Live · 2 targets', r);
+        noErrors('DEV2.3', page); await page.close();
+    },
+    async DEV3() { // audit 2026-12-22: a custom base topic with / and _, and renamed switches found through the registry
+        const page = await open('?renamedsettings=1&mqtt=1&base=z2m/home_1&friendly=Living%20Room%20FP400&latency=20');
+        await page.waitForFunction(() => { const c = document.querySelector('fp400-zone-card'); return c.registryRead && c.mqttTopic; });
+        const r = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {topic: c.mqttTopic, recognition: c.entity('switch', 'ai_high_precision')}; });
+        check('DEV3.1 on base topic z2m/home_1 the card hears the sensor on its own topic', r.topic === 'z2m/home_1/Living Room FP400', r);
+        await btn(page, 'settings').first().click();
+        const recognition = page.locator('fp400-zone-card [data-setting="switch.office_recognition"]');
+        check('DEV3.2 a renamed switch shows in Settings', r.recognition === 'switch.office_recognition' && await recognition.count() === 1, r);
+        await recognition.check(); await waitMessage(page, /Saved: Better person recognition/);
+        const call = (await calls(page)).at(-1);
+        check('DEV3.3 and turning it on changes that switch', call.domain === 'switch' && call.service === 'turn_on' && call.entity_id === 'switch.office_recognition', call);
+        noErrors('DEV3.4', page); await page.close();
+    },
+    async DEV4() { // audit 2026-12-22: a zone configuration turned off in Home Assistant leaves out just that zone
+        const ready = async query => {
+            const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+            page.errors = []; page.on('pageerror', e => page.errors.push(String(e)));
+            await page.goto(BASE + query);
+            await page.waitForFunction(() => document.querySelector('fp400-zone-card')?.firstFit, null, {timeout: 5000}).catch(() => {});
+            await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -400, y: -50, width: 800, height: 900}; c.render(); });
+            return page;
+        };
+        let page = await ready('?registry=1&off=8&latency=50');
+        let s = await st(page);
+        const zones = () => page.evaluate(() => Object.values(document.querySelector('fp400-zone-card').drafts).filter(Boolean).map(z => z.name));
+        check('DEV4.1 the other zones load and Draw zone works', JSON.stringify(await zones()) === '["Desk","Bed"]' && !(await btn(page, 'draw').isDisabled()), {zones: await zones(), s});
+        check('DEV4.2 the card names what is turned off, and does not blame Zigbee2MQTT', s.message === 'Zone 8 is left out: text.0x54ef440000000001_software_zone_8_config is turned off or missing in Home Assistant. Turn it on to use this zone.', s.message);
+        await btn(page, 'draw').click(); await drag(page, [-300, 600], [-100, 800]);
+        await btn(page, 'save').click(); await waitIdle(page);
+        s = await st(page);
+        const call = await page.evaluate(() => window.__sim.calls.at(-1));
+        check('DEV4.3 a new zone goes into a slot Home Assistant has', call.entity_id === 'text.0x54ef440000000001_software_zone_3_config' && /^Saved/.test(s.message), {call, message: s.message});
+        noErrors('DEV4.4', page); await page.close();
+        page = await ready('?registry=1&off=1&latency=50');
+        s = await st(page);
+        const r = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {device: c.device, zones: Object.values(c.drafts).filter(Boolean).map(z => z.name)}; });
+        check('DEV4.5 with zone 1 turned off the card still finds the FP400 and its other zones', r.device === '0x54ef440000000001' && JSON.stringify(r.zones) === '["Bed"]' && /^Zone 1 is left out: text\.0x54ef440000000001_software_zone_1_config/.test(s.message) && !/No FP400/.test(s.message), {r, message: s.message});
+        noErrors('DEV4.6', page); await page.close();
+    },
+    async DEV5() { // audit 2026-12-22: converter 0.6 (no people_only) on a ceiling would paint areas 5 m off, so the card won't
+        const page = await open('?nopeople=1&latency=50');
+        const mount = async value => {
+            await btn(page, 'settings').first().click();
+            await setting(page, 'installation_mode').selectOption(value); await waitMessage(page, /Saved: Mounted on/);
+            await page.locator('fp400-zone-card #settings [data-action="settings"]').click();
+        };
+        await mount('ceiling');
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').gridY0 === -500);
+        await btn(page, 'areas').click();
+        let s = await st(page);
+        check('DEV5.1 on the ceiling Areas says the converter must be updated, and paints nothing', s.mode === 'select' && !s.areasDisabled && s.message === 'On the ceiling, areas need the newer converter. Update the FP400 converter in Zigbee2MQTT.', s);
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -600, y: -600, width: 1200, height: 1200}; c.render(); });
+        await clickAt(page, -160, 260);
+        check('DEV5.2 and Ignore this spot is off', (await st(page)).target === 4 && await btn(page, 'ignore-target').isDisabled());
+        await btn(page, 'close-target').click();
+        await mount('wall');
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').gridY0 === 0);
+        await btn(page, 'areas').click();
+        s = await st(page);
+        check('DEV5.3 on a wall the same converter paints areas as before', s.mode === 'areas' && /^Drag on the map to paint/.test(s.message), s);
+        noErrors('DEV5.4', page); await page.close();
+    },
     async LANG() { // issue #31: the card follows the Home Assistant language, and English stays the fallback
         const page = await open('?lang=it&latency=50');
         const look = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, q = s => r.querySelector(s).textContent; return {title: q('h1'), legend: q('.legend'), list: q('#zone-list'), settings: q('#settings'), areas: q('#inspector')}; });
