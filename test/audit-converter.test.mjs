@@ -226,6 +226,65 @@ test('G2: an area the sensor empties itself stays empty, while a real missed pow
     await stop(device); await stop(other);
 });
 
+test('G2 review: an emptied area is only followed while every kept mounting still reads as kept', async (t) => {
+    let now = 1e12;
+    t.mock.method(Date, 'now', () => now);
+    const lines = logs(t);
+    const mounted = async name => {
+        const device = fp400Sensor(name);
+        await fp400Poll(device);
+        await set(device, 'installation_mode', 'wall');
+        await set(device, 'side_installation', 'left_corner');
+        await set(device, 'installation_height', 1700);
+        await set(device, 'interference_zone_add', ghost);
+        return [device, device.get(1, 'aqaraFp400Config', 19)];
+    };
+    const polls = async device => {for (let i = 0; i < 32; i++) {now += 10000; await fp400Poll(device);}};
+
+    // A partial wipe keeps the mode but loses the corner and height with the area: all of it comes back.
+    const [partial, keptPartial] = await mounted('audit-g2-partial');
+    partial.put(1, 'aqaraFp400Config', 2, 0); partial.put(1, 'aqaraFp400Config', 4, 0); partial.put(1, 'aqaraFp400Config', 19, Buffer.alloc(40));
+    await polls(partial);
+    assert.deepEqual([partial.get(1, 'aqaraFp400Config', 0), partial.get(1, 'aqaraFp400Config', 2), partial.get(1, 'aqaraFp400Config', 4)], [1, 2, 1700]);
+    assert.deepEqual(partial.get(1, 'aqaraFp400Config', 19), keptPartial, 'area put back');
+
+    // A firmware that starts from a mounting other than unknown after a power cut.
+    const [factory, keptFactory] = await mounted('audit-g2-factory');
+    factory.powerCut(); factory.put(1, 'aqaraFp400Config', 0, 1); factory.put(1, 'aqaraFp400Config', 2, 1);
+    await polls(factory);
+    assert.equal(factory.get(1, 'aqaraFp400Config', 2), 2);
+    assert.deepEqual(factory.get(1, 'aqaraFp400Config', 19), keptFactory, 'area put back');
+
+    // A missed power cut, then the whole kept mounting is set again (the card showed unknown) before the 5-minute area read.
+    const remounted = [];
+    for (const [name, mounting] of [['mode', [['installation_mode', 'wall']]], ['height', [['installation_height', 1700]]]]) {
+        const device = fp400Sensor(`audit-g2-remount-${name}`);
+        await fp400Poll(device);
+        for (const [key, value] of mounting) await set(device, key, value);
+        await set(device, 'interference_zone_add', ghost);
+        const kept = device.get(1, 'aqaraFp400Config', 19);
+        now += minute; await fp400Poll(device);
+        device.powerCut();
+        now += minute; await fp400Poll(device);
+        for (const [key, value] of mounting) await set(device, key, value);
+        await polls(device);
+        assert.deepEqual(device.get(1, 'aqaraFp400Config', 19), kept, `area put back after ${name} was set again`);
+        remounted.push(device);
+    }
+    assert.ok(!lines.some(([, message]) => /emptied/.test(message)));
+
+    // Setting a mounting the sensor still knows changes nothing else: an area its recognition empties stays empty.
+    const [own] = await mounted('audit-g2-own');
+    await set(own, 'installation_mode', 'ceiling');
+    own.put(1, 'aqaraFp400Config', 19, Buffer.alloc(40));
+    own.calls.length = 0;
+    await polls(own);
+    assert.deepEqual(writes(own), []);
+    assert.match(own.meta.fp400Saved['1/aqaraFp400Config/19'].value, /^0{80}$/);
+    assert.ok(lines.some(([, message]) => /audit-g2-own' emptied interference_region itself/.test(message)));
+    for (const device of [partial, factory, ...remounted, own]) await stop(device);
+});
+
 // Last: it loads a second copy of the converter, which retires the copy the other tests use.
 test('converter-state-4: a converter reloaded in place hands its polls to the new copy, and the old copy stops', async (t) => {
     t.mock.timers.enable({apis: ['setTimeout', 'setInterval', 'Date'], now: 1e12});
