@@ -70,7 +70,6 @@ const fp400ConfigControl = {
         if (!Object.hasOwn(option.values, value)) throw new Error(`Invalid ${key}: ${value}`);
         const endpoint = meta.device.getEndpoint(1);
         if (['installation_mode', 'side_installation'].includes(key) && value === 'unknown') throw new Error('Unknown is a diagnostic value; choose an actual mounting mode');
-        if (['installation_mode', 'side_installation'].includes(key)) await noticeLostMounting(meta.device, key);
         await endpoint.write(configCluster, {[option.id]: {value: option.values[value], type: option.type}}, manufacturerOptions);
         const readback = decodeConfig(await endpoint.read(configCluster, [configOptions[key].id], manufacturerOptions));
         if (readback[key] !== value) throw new Error(`${key} was not confirmed by the sensor`);
@@ -267,14 +266,6 @@ function savedValue(setting, raw) {return isMask(setting) ? regionBuffer(raw).to
 function unsetValue(setting, value) {
     return isMask(setting) ? emptyMask(value) : !Number.isFinite(value) || ['installation_mode', 'side_installation', 'installation_height'].includes(setting.name) && value === 0;
 }
-// Setting a kept mounting again while the sensor reads it as unknown (as the card then shows) means it lost power and its
-// announcement was missed: check everything again now, or the 5-minute read would take its emptied areas for its own change.
-async function noticeLostMounting(device, name) {
-    const setting = keptSetting(name), kept = device.meta?.fp400Saved?.[savedKey(setting)]?.value;
-    if (kept === undefined || unsetValue(setting, kept)) return;
-    try {if (!unsetValue(setting, await readSetting(device, setting))) return;} catch {return;} // the write itself reports an offline sensor
-    restoreChecked.delete(device.ieeeAddr);restoreProgress.delete(device.ieeeAddr);
-}
 async function remember(device, setting, raw) {
     device.meta ??= {};
     device.meta.fp400Saved = {...device.meta.fp400Saved, [savedKey(setting)]: {...setting, value: savedValue(setting, raw)}};
@@ -397,7 +388,6 @@ const fp400InstallationControl = {
         if (key !== 'installation_height') throw new Error('This installation diagnostic is read-only');
         if (!Number.isInteger(value) || value < 1 || value > 65535) throw new Error('Enter the actual mounting height in millimetres, greater than zero');
         const endpoint = meta.device.getEndpoint(1);
-        await noticeLostMounting(meta.device, 'installation_height');
         const limits = await endpoint.read(configCluster, [5, 6], manufacturerOptions);
         // Zero limits mean the device has not supplied usable bounds, not a 0 mm maximum.
         if (limits[5] > 0 && value < limits[5]) throw new Error(`Minimum mounting height is ${limits[5]} mm`);
@@ -1172,28 +1162,14 @@ export async function fp400Poll(device) {
     if (Object.keys(device.meta.fp400SoftwareZones ?? {}).length || device.meta.fp400ForgetStill) await keepTracking(device).catch(error=>{failure=error;});
     if (Date.now()-(regionsReadAt.get(device.ieeeAddr) ?? 0) >= 300000) {
         await withDeviceLock(device, async () => {
-            const wiped = [], saved = device.meta.fp400Saved ?? {};
-            let intact = false;
-            for (const [name, id] of Object.entries(regionAttributes)) {
+            for (const id of Object.values(regionAttributes)) {
                 const data = await device.getEndpoint(1).read(configCluster, [id], manufacturerOptions);
-                if (data?.[id] === undefined || emptyMask(saved[`1/${configCluster}/${id}`]?.value ?? '')) continue;
-                if (!emptyMask(regionBuffer(data[id]).toString('hex'))) intact = true; else wiped.push(name);
+                // A kept area that reads empty: the sensor lost power without its announcement reaching us.
+                const kept = device.meta.fp400Saved?.[`1/${configCluster}/${id}`]?.value;
+                if (kept && !emptyMask(kept) && data?.[id] !== undefined && emptyMask(regionBuffer(data[id]).toString('hex'))) {
+                    restoreChecked.delete(device.ieeeAddr);restoreProgress.delete(device.ieeeAddr);
+                }
             }
-            if (!wiped.length) return;
-            // A power cut wipes every area and the mounting (unsetValue), a partial one only some of them. Once the settings are
-            // checked, a kept area that reads empty was emptied by the sensor's own recognition if every kept mounting still reads
-            // as kept and another kept area or a kept mounting is still set: follow it.
-            let lost = !restoreChecked.has(device.ieeeAddr);
-            for (const name of ['installation_mode', 'side_installation', 'installation_height']) {
-                const setting = keptSetting(name), kept = saved[savedKey(setting)]?.value;
-                if (lost || kept === undefined || unsetValue(setting, kept)) continue;
-                if (await readSetting(device, setting) === kept) intact = true; else lost = true;
-            }
-            // Something kept is gone, nothing shows the rest survived, or it is still being put back: the sensor lost power
-            // without its announcement reaching us.
-            if (lost || !intact) {restoreChecked.delete(device.ieeeAddr);restoreProgress.delete(device.ieeeAddr);return;}
-            for (const name of wiped) await remember(device, keptSetting(name), Buffer.alloc(40));
-            logger.info(`FP400 '${device.ieeeAddr}' emptied ${wiped.join(' and ')} itself; the kept copy is empty now too`, NS);
         });
         regionsReadAt.set(device.ieeeAddr, Date.now());
     }

@@ -32,7 +32,6 @@ The converter:
 
 - **Software zones can be saved while the sensor doesn't answer the request for positions.** Saving, renaming or deleting a zone failed until the sensor answered, although the zone is only stored in Zigbee2MQTT. Now the zone is saved straight away, and the converter keeps asking for positions every 10 s.
 - **Forget still dots no longer forgets people who are walking.** On Ember coordinators the sensor's report is cut after 3 targets, and a 4th person who never appeared in it was counted as standing still. After being forgotten, zones could stay occupied.
-- **An area the sensor empties by itself is no longer written back.** The 5-minute check took it for a power cut. An area is still put back when the rest of the settings shows that the power was cut.
 - **The 5-minute power-cut check keeps running while the sensor refuses positions.**
 - **Read settings from the sensor reads everything, even when one part fails,** and then reports the failure.
 - **A "no value" reply from the sensor is no longer kept and written back as 0.** A copy saved by 0.7.4 is dropped.
