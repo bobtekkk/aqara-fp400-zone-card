@@ -849,6 +849,9 @@ const scenarios = {
             const page = await browser.newPage({viewport: {width: 1440, height: 900}});
             page.errors = []; page.on('pageerror', e => page.errors.push(String(e)));
             await page.goto(BASE + query);
+            // A zone that stays away counts as off only after the card's grace, shortened here.
+            await page.waitForFunction(() => document.querySelector('fp400-zone-card')?.mounted);
+            await page.evaluate(() => { document.querySelector('fp400-zone-card').loadingGrace = 300; });
             await page.waitForFunction(() => document.querySelector('fp400-zone-card')?.firstFit, null, {timeout: 5000}).catch(() => {});
             await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -400, y: -50, width: 800, height: 900}; c.render(); });
             return page;
@@ -892,6 +895,36 @@ const scenarios = {
         s = await st(page);
         check('DEV5.3 on a wall the same converter paints areas as before', s.mode === 'areas' && /^Drag on the map to paint/.test(s.message), s);
         noErrors('DEV5.4', page); await page.close();
+    },
+    async DEV6() { // review 2026-12-22: the "left out" message stays true while zones arrive late or are turned on again
+        const fresh = async query => {
+            const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+            page.errors = []; page.on('pageerror', e => page.errors.push(String(e)));
+            await page.goto(BASE + query);
+            await page.waitForFunction(() => document.querySelector('fp400-zone-card')?.registryRead);
+            return page;
+        };
+        // First pairing with the card open: zones 4 to 8 arrive a moment after the others.
+        let page = await fresh('?registry=1&off=4,5,6,7,8&latency=50');
+        await page.waitForTimeout(1500);
+        let s = await st(page);
+        check('DEV6.1 zones still on their way are not called turned off', !/left out|turned off/.test(s.message) && await btn(page, 'draw').isDisabled(), s.message);
+        await page.evaluate(() => { for (const n of [4, 5, 6, 7, 8]) window.__sim.turnOn(n); });
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').firstFit, null, {timeout: 5000}).catch(() => {});
+        s = await st(page);
+        check('DEV6.2 when they arrive the card is ready and says all is saved', s.message === 'All changes are saved.' && !(await btn(page, 'draw').isDisabled()), s.message);
+        noErrors('DEV6.3', page); await page.close();
+        // Zone 8 turned off, and turned on again while the card is open.
+        page = await fresh('?registry=1&off=8&latency=50');
+        await page.evaluate(() => { document.querySelector('fp400-zone-card').loadingGrace = 300; });
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').firstFit, null, {timeout: 5000}).catch(() => {});
+        s = await st(page);
+        check('DEV6.4 the card says zone 8 is left out', /^Zone 8 is left out/.test(s.message), s.message);
+        await page.evaluate(() => window.__sim.turnOn(8));
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').loaded.size === 8, null, {timeout: 5000}).catch(() => {});
+        s = await st(page);
+        check('DEV6.5 turned on again, zone 8 loads and the message no longer says it is off', s.message === 'All changes are saved.' && await page.evaluate(() => document.querySelector('fp400-zone-card').loaded.size) === 8, s.message);
+        noErrors('DEV6.6', page); await page.close();
     },
     async LANG() { // issue #31: the card follows the Home Assistant language, and English stays the fallback
         const page = await open('?lang=it&latency=50');

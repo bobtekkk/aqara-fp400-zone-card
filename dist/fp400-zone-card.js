@@ -440,7 +440,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(this.mqttFailedKey||!this._hass?.connection?.subscribeMessage)return tr('Live MQTT is unavailable. Check the HA MQTT integration or enable these entities: {names}.',{names});
         return null;
     }
-    connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted)this.renderLive();},1000);if(this.mounted)this.resizeObs?.observe(this.svg);void this.ensureTrackingSubscription();}
+    connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted){this.offCheck();this.renderLive();}},1000);if(this.mounted)this.resizeObs?.observe(this.svg);void this.ensureTrackingSubscription();}
     disconnectedCallback(){clearInterval(this.clock);this.clock=null;clearTimeout(this.learnTimer);clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.resizeObs?.disconnect();this.stopTrackingSubscription();}
     entity(domain,key){return this.fp?.keys?.[`${domain}.${key}`]??`${domain}.${this.device}_${key}`;}
     state(domain,key){return this._hass?.states?.[this.entity(domain,key)]?.state;}
@@ -503,9 +503,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             }
         }
         if(!this.firstFit && this.zonesKnown){
-            const note=this.deviceNote??this.offNote();
+            const note=this.deviceNote??this.offNote();this.offShown=this.deviceNote?null:note;
             this.firstFit=true;this.lastProblem=null;this.view=fitView(this.mapPoints(),this.rotation,this.limits);this.selected=Number(Object.keys(this.drafts).find(id=>this.drafts[id]))||null;changed=true;this.notice(note??tr('All changes are saved.'),note?'error':'');
-        }
+        }else this.offCheck();
         const areas=Object.keys(AREAS).map(t=>`${this.areaMask(t)}${this.areaReady(t)}${this.available('text',`${t}_zone_remove`)}`).join();
         if(areas!==this.lastAreas){this.lastAreas=areas;changed=true;}
         // The result time comes from the server's clock, so watch for it to change rather than comparing clocks.
@@ -583,11 +583,13 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     draftBits(type){return draftMask(maskBits(this.areaMask(type)),this.pendingClears.has(type),this.pendingAreas.filter(o=>o.type===type),this.gridY0);}
     freeId(){const off=this.offZones();for(let id=1;id<=8;id++)if(this.loaded.has(id)&&!off.includes(id)&&!this.drafts[id]&&(!this.native||(this.nativeStatus(id)==='ready'&&this.nativeEditable(id))))return id;return null;}
     // Zones whose configuration Home Assistant doesn't have while it has the others': turned off there (it then keeps no
-    // state), or removed in Zigbee2MQTT. They are left out, so they can't hold up the rest. Known once the registry was read.
+    // state), or removed in Zigbee2MQTT. They are left out, so they can't hold up the rest. Known once the registry was read,
+    // and only once the same ones stayed away for loadingGrace: while discovery is still arriving, they come a moment later.
     offZones(kind=this.zoneMode){
-        if(this.registryPending)return [];
-        const off=[1,2,3,4,5,6,7,8].filter(id=>this.state('text',`${kind}_zone_${id}_config`)===undefined);
-        return off.length<8?off:[];
+        const off=[1,2,3,4,5,6,7,8].filter(id=>this.state('text',`${kind}_zone_${id}_config`)===undefined),key=`${this.device} ${off}`;
+        this.absent??={};if(!off.length||off.length===8){delete this.absent[kind];return [];}
+        if(this.absent[kind]?.key!==key)this.absent[kind]={key,at:Date.now()};
+        return !this.registryPending&&Date.now()-this.absent[kind].at>this.loadingGrace?off:[];
     }
     // Every zone is known, apart from those Home Assistant doesn't have.
     get zonesKnown(){const off=this.offZones();return this.loaded.size===8||(off.length>0&&[1,2,3,4,5,6,7,8].every(id=>this.loaded.has(id)||off.includes(id)));}
@@ -595,6 +597,14 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const off=this.offZones();if(!off.length)return null;
         const names=off.map(id=>this.entity('text',this.zoneKey(id,'config'))).join(', ');
         return trn(off.length,'Zone {ids} is left out: {names} is turned off or missing in Home Assistant. Turn it on to use this zone.','Zones {ids} are left out: {names} are turned off or missing in Home Assistant. Turn them on to use these zones.',{ids:off.join(', '),names});
+    }
+    // Run by the clock too, as zones count as off only after a while: then the first fit can go ahead. Later the message
+    // follows a zone turned on or off, but it replaces only what offNote() said.
+    offCheck(){
+        if(!this.firstFit){if(this.zonesKnown&&this._hass&&this.device)this.sync();return;}
+        const note=this.offNote();if(this.deviceNote||this.saving||note===this.offShown)return;
+        const ours=this.offShown&&this.shadowRoot.querySelector('#message')?.textContent===this.offShown;this.offShown=note;
+        if(note)this.notice(note,'error');else if(ours)this.notice(this.dirty.size?trn(this.dirty.size,'{n} zone with unsaved changes.','{n} zones with unsaved changes.'):tr('All changes are saved.'));
     }
     point(event){const p=this.svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const m=this.svg.getScreenCTM();if(!m)return {x:0,y:0};const v=p.matrixTransform(m.inverse());return {x:v.x,y:-v.y};}
     pointerDown(event){

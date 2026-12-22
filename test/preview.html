@@ -14,6 +14,7 @@ import '../dist/fp400-zone-card.js';
 // base=<topic> (Zigbee2MQTT's MQTT base topic, which ends every unique ID) · friendly=<name> (the FP400's Zigbee2MQTT name)
 // other=<prefix> (a second FP400, paired first, with the zone "Other desk") · other_base=<topic> (it is on another Zigbee2MQTT)
 // off=<n,n> (these software zone configurations are turned off in Home Assistant) · nopeople (no people_only: converter 0.6)
+// window.__sim.turnOn(n) turns software zone n's configuration on again
 const params=new URLSearchParams(location.search),old=params.has('oldconv'),mqtt=params.has('mqtt');
 const device=params.get('prefix')??'0x54ef440000000001',card=document.querySelector('fp400-zone-card'),states={};
 if(params.has('phone'))document.querySelector('main').className='phone';
@@ -144,6 +145,8 @@ if(params.has('registry')||params.has('renamed')||params.has('renamedsettings'))
         return Object.fromEntries(msg.entity_ids.map(id=>[id,keyOf[id]?{entity_id:id,unique_id:uniqueId(id),device_id:otherIds.includes(id)?'other':'fp400',platform:'mqtt',name:names[id]??null,disabled_by:off.has(id)?'user':null}:null]));
     };
 }
+// Turn a software zone configuration back on in Home Assistant (or let it arrive late, as discovery does).
+sim.turnOn=n=>{const id=`text.${device}_software_zone_${n}_config`;off.delete(id);states[id]={state:'clear',attributes:{}};if(hass.entities)hass.entities={...hass.entities,[id]:{entity_id:id,platform:'mqtt',device_id:'fp400'}};card.hass={...hass};};
 sim.friendly=key=>{const id=Object.keys(keyOf).find(id=>keyOf[id]===key);return `FP400 ${names[id]??(key[0].toUpperCase()+key.slice(1)).replaceAll('_',' ')}`;};
 if(params.has('held')){set('sensor','tracking_status','held');set('binary_sensor','software_zone_1_available','on');}
 // Live MQTT, like the converter's device topic: each frame has the dots, and with People only on the ones that are not people are ignored.

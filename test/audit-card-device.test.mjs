@@ -19,7 +19,7 @@ function fp400(ieee,prefix,{base='zigbee2mqtt',device=`${ieee}-device`,renamed={
 }
 function card({states={},config={}}={}){
     const c=Object.create(FP400ZoneCard.prototype);
-    Object.assign(c,{zoneMode:'software',config,saved:{},drafts:{},base:{},dirty:new Set(),loaded:new Set(),overwriteNative:new Set(),pendingAreas:[],pendingClears:new Set(),areaType:'interference',areaTool:'add',mode:'select',saving:false,busy:{},rotation:0,gridY0:0,mqttBaseTopic:null,mqttFriendlyName:null,mqttGeneration:0,
+    Object.assign(c,{zoneMode:'software',config,saved:{},drafts:{},base:{},dirty:new Set(),loaded:new Set(),overwriteNative:new Set(),pendingAreas:[],pendingClears:new Set(),areaType:'interference',areaTool:'add',mode:'select',saving:false,busy:{},rotation:0,gridY0:0,mqttBaseTopic:null,mqttFriendlyName:null,mqttGeneration:0,loadingGrace:15000,
         _hass:{states,user:{is_admin:false}},notice(text,type){this.message=text;this.messageType=type;},render(){},mount(){this.mounted=true;},ensureTrackingSubscription:async()=>{}});
     for(const f of ['renderList','renderInspector','renderMap','renderLive','renderButtons','renderSettings'])c[f]=()=>{};
     c.shadowRoot={querySelector:()=>({contains:()=>false})};
@@ -114,9 +114,12 @@ test('two Zigbee2MQTT instances never mix up their FP400s',async()=>{
     assert.deepEqual(moved.map(d=>[d.baseTopic,d.label,d.keys['switch.people_only']]),[['upstairs','old','switch.old_people_only'],['zigbee2mqtt_upstairs','new','switch.new_people_only']]);
 });
 
-test('a zone configuration turned off in Home Assistant leaves out just that zone, and the card says which entity',()=>{
+test('a zone configuration turned off in Home Assistant leaves out just that zone, and the card says which entity',t=>{
+    t.mock.timers.enable({apis:['Date'],now:1e6});
     const states=Object.fromEntries(ZONES.filter(n=>n!==8).map(n=>[`text.fp_software_zone_${n}_config`,{state:'clear'}]));
     const c=card({states,config:{device:'fp'}});c.fp={label:'fp',keys:null};c.sync();
+    // Only after a while: a zone may still be on its way. The card's clock looks again.
+    assert.equal(c.firstFit,undefined);t.mock.timers.tick(15001);c.offCheck();
     assert.equal(c.zonesKnown,true);assert.equal(c.firstFit,true,'the map is ready and Draw zone works');
     assert.match(c.message,/^Zone 8 is left out: text\.fp_software_zone_8_config is turned off or missing in Home Assistant\./);assert.equal(c.messageType,'error');
     assert.doesNotMatch(c.message,/Zigbee2MQTT/);
@@ -127,20 +130,21 @@ test('a zone configuration turned off in Home Assistant leaves out just that zon
     assert.equal(Object.keys(c.savedZones('software')).length,7);assert.equal(c.modeChosen,true);
     // Two turned off: both are named.
     delete states['text.fp_software_zone_3_config'];
-    const d=card({states,config:{device:'fp'}});d.fp={label:'fp',keys:null};d.sync();
+    const d=card({states,config:{device:'fp'}});d.fp={label:'fp',keys:null};d.sync();t.mock.timers.tick(15001);d.offCheck();
     assert.match(d.message,/^Zones 3, 8 are left out: text\.fp_software_zone_3_config, text\.fp_software_zone_8_config are turned off/);
     // Nothing at all is still "no zone controls", and a zone not sent yet still waits.
-    const none=card({states:{},config:{device:'fp'}});none.fp={label:'fp',keys:null};none.sync();assert.equal(none.zonesKnown,false);
-    const late=card({states:{...states,'text.fp_software_zone_1_config':{state:'unknown'}},config:{device:'fp'}});late.fp={label:'fp',keys:null};late.sync();assert.equal(late.firstFit,undefined);
+    const none=card({states:{},config:{device:'fp'}});none.fp={label:'fp',keys:null};none.sync();t.mock.timers.tick(15001);none.offCheck();assert.equal(none.zonesKnown,false);
+    const late=card({states:{...states,'text.fp_software_zone_1_config':{state:'unknown'}},config:{device:'fp'}});late.fp={label:'fp',keys:null};late.sync();t.mock.timers.tick(15001);late.offCheck();assert.equal(late.firstFit,undefined);
 });
 
-test('with zone 1\'s configuration turned off the card still finds its FP400, with or without the registry',async()=>{
+test('with zone 1\'s configuration turned off the card still finds its FP400, with or without the registry',async t=>{
+    t.mock.timers.enable({apis:['Date'],now:1e6});
     const entries=fp400('0x54ef440000000001','fp',{off:['text.software_zone_1_config']});
     const plain=card({states:homeAssistant(entries).states});plain.config={device:null};plain.resolveDevice();
     assert.equal(plain.device,'fp','found by its other zones');
     const c=await loaded(entries);
     assert.ok(c.registry,'the registry has it');assert.equal(c.device,'fp');assert.equal(c.fp.ieee,'0x54ef440000000001');
-    c.sync();
+    c.sync();t.mock.timers.tick(15001);c.offCheck();
     assert.equal(c.firstFit,true);assert.match(c.message,/^Zone 1 is left out: text\.fp_software_zone_1_config is turned off/);
 });
 
@@ -156,4 +160,47 @@ test('on the ceiling, areas need a converter with the centred grid (0.7+, which 
     assert.equal(c.areaReady('interference'),true);assert.doesNotMatch(c.areasPanel(),/newer converter/);
     delete states['switch.fp_people_only'];c.gridY0=gridStart('wall');
     assert.equal(c.areaReady('interference'),true,'on a wall every converter uses the same grid');
+});
+
+// Review of the fixes above: the "left out" message must stay true while zones arrive, come back, or go.
+const zone=(n,name)=>[`text.fp_software_zone_${n}_config`,{state:name?JSON.stringify({name,x_min:0,x_max:100,y_min:0,y_max:100}):'clear'}];
+function watched(states){
+    const c=card({states,config:{device:'fp'}});c.fp={label:'fp',keys:null};c.registryRead=true;
+    c.shadowRoot={querySelector:s=>s==='#message'?{textContent:c.message}:{contains:()=>false}};
+    return c;
+}
+test('zones that Zigbee2MQTT discovery sends a moment later are never called turned off',t=>{
+    t.mock.timers.enable({apis:['Date'],now:1e6});
+    // First pairing with the card open: zones 1-3 are there, the rest are still on their way.
+    const states=Object.fromEntries([1,2,3].map(n=>zone(n)));
+    const c=watched(states);c.sync();
+    assert.equal(c.firstFit,undefined);assert.equal(c.message,undefined,'no false "left out" message');assert.deepEqual(c.offZones(),[]);
+    t.mock.timers.tick(10000);Object.assign(states,Object.fromEntries([4,5].map(n=>zone(n))));c.sync();
+    t.mock.timers.tick(10000);c.offCheck();
+    assert.equal(c.firstFit,undefined,'15 s since the last zone arrived, not since the card opened');
+    Object.assign(states,Object.fromEntries([6,7,8].map(n=>zone(n))));c.sync();
+    assert.equal(c.firstFit,true);assert.equal(c.loaded.size,8);assert.equal(c.message,'All changes are saved.');
+});
+test('the "left out" message goes away when that zone is turned on again, and follows a zone turned off later',t=>{
+    t.mock.timers.enable({apis:['Date'],now:1e6});
+    const states=Object.fromEntries([zone(1,'Desk'),...[2,3,4,5,6,7].map(n=>zone(n))]);
+    const c=watched(states);c.sync();t.mock.timers.tick(15001);c.offCheck();
+    assert.match(c.message,/^Zone 8 is left out/);assert.equal(c.messageType,'error');
+    // Turned on again in Home Assistant: the zone loads and the message no longer says it is off.
+    states['text.fp_software_zone_8_config']={state:'unavailable'};c.sync();
+    assert.equal(c.message,'All changes are saved.');assert.notEqual(c.messageType,'error');
+    Object.assign(states,Object.fromEntries([zone(8)]));c.sync();assert.equal(c.loaded.size,8);assert.equal(c.message,'All changes are saved.');
+    // Zone 7 turned off with the card open: named once it stayed away for a while, and only it.
+    delete states['text.fp_software_zone_7_config'];c.sync();c.offCheck();assert.equal(c.message,'All changes are saved.');
+    t.mock.timers.tick(15001);c.offCheck();assert.match(c.message,/^Zone 7 is left out: text\.fp_software_zone_7_config is turned off/);
+    // Something else said since: turning zone 7 back on doesn't overwrite it.
+    c.notice('1 zone with unsaved changes.');Object.assign(states,Object.fromEntries([zone(7)]));c.sync();
+    assert.equal(c.message,'1 zone with unsaved changes.');
+});
+test('the README example does not pin mqtt_base_topic, which would override the base topic the card finds',async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const readme=await readFile(new URL('../README.md',import.meta.url),'utf8');
+    const examples=[...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map(m=>m[1]).filter(y=>/custom:fp400-zone-card/.test(y));
+    assert.ok(examples.length>0);
+    for(const y of examples)assert.doesNotMatch(y,/^\s*mqtt_base_topic:/m);
 });
