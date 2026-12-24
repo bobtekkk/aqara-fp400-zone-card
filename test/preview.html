@@ -2,7 +2,8 @@
 import '../dist/fp400-zone-card.js';
 // URL options: prefix=<device> · auto (find the device) · device=<name in the card config> · latency=<ms> · tick=<ms> · phone
 // noblocks (no area controls) · oldconv (the 0.1.0 converter: ignore spots only, no counts, no remove_target)
-// rotation=<deg> (map turned, converter 0.3) · offline (Zigbee2MQTT down: every entity unavailable)
+// rotation=<deg> (map turned, converter 0.3) · offline (Zigbee2MQTT down: every entity unavailable; window.__sim.online()
+// brings it back with the states it had)
 // registry (Home Assistant shares its entity registry) · renamed (zone 1's entity IDs renamed by HA, found via the registry)
 // held (no new positions; zones held by the sensor's own presence)
 // native (optional sensor-zone entities enabled) · native_delay=<ms> (new-zone finalization, default 20000)
@@ -125,7 +126,8 @@ const hass={states,user:{is_admin:params.has('admin')||mqtt},callService:async(d
     }}
     else later(()=>{states[id]={state:data.value,attributes:{}};});
 }};
-if(params.has('offline'))for(const id of Object.keys(states))states[id]={state:'unavailable',attributes:states[id].attributes};
+sim.offline=params.has('offline');const online=sim.offline?Object.fromEntries(Object.entries(states).map(([id,s])=>[id,{...s}])):{};
+if(sim.offline)for(const id of Object.keys(states))states[id]={state:'unavailable',attributes:states[id].attributes};
 // The second FP400 (0x...02): its zone configurations and a switch. Zone 1 is "Other desk".
 const otherIds=[];
 if(other)for(let i=1;i<=8;i++){const id=`text.${other}_software_zone_${i}_config`;otherIds.push(id);keyOf[id]=`software_zone_${i}_config`;states[id]={state:i===1?JSON.stringify({name:'Other desk',x_min:150,x_max:300,y_min:400,y_max:550,absence_timeout:3}):'clear',attributes:{}};}
@@ -147,6 +149,7 @@ if(params.has('registry')||params.has('renamed')||params.has('renamedsettings'))
 }
 // Turn a software zone configuration back on in Home Assistant (or let it arrive late, as discovery does).
 sim.turnOn=n=>{const id=`text.${device}_software_zone_${n}_config`;off.delete(id);states[id]={state:'clear',attributes:{}};if(hass.entities)hass.entities={...hass.entities,[id]:{entity_id:id,platform:'mqtt',device_id:'fp400'}};card.hass={...hass};};
+sim.online=()=>{for(const [id,s] of Object.entries(online))if(id in states)states[id]=s;sim.offline=false;update();};
 sim.friendly=key=>{const id=Object.keys(keyOf).find(id=>keyOf[id]===key);return `FP400 ${names[id]??(key[0].toUpperCase()+key.slice(1)).replaceAll('_',' ')}`;};
 if(params.has('held')){set('sensor','tracking_status','held');set('binary_sensor','software_zone_1_available','on');}
 // Live MQTT, like the converter's device topic: each frame has the dots, and with People only on the ones that are not people are ignored.
@@ -157,6 +160,6 @@ sim.sendTargets=()=>{
 };
 if(params.has('lang'))hass.locale={language:params.get('lang')};
 card.setConfig(params.has('auto')?{}:{device:params.get('device')??device});
-function update(){if(params.has('offline'))set('sensor','tracking_last_update','unavailable');else if(!mqtt)set('sensor','tracking_last_update',params.has('held')?'2026-10-04T10:00:00.000Z':new Date().toISOString());card.hass={...hass};if(mqtt)sim.sendTargets();}
+function update(){if(sim.offline)set('sensor','tracking_last_update','unavailable');else if(!mqtt)set('sensor','tracking_last_update',params.has('held')?'2026-10-04T10:00:00.000Z':new Date().toISOString());card.hass={...hass};if(mqtt)sim.sendTargets();}
 update();setInterval(update,Number(params.get('tick')??3000));
 </script></body></html>

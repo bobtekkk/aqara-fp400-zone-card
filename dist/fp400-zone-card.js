@@ -44,6 +44,10 @@ export const SETTINGS = [
 // What the card names a zone's entities in Home Assistant, e.g. "Desk occupancy". The configuration is named last: its
 // name tells which zone name the others were given (nameEntities).
 const ENTITY_NAMES = [['binary_sensor','occupancy','occupancy','occupancy'],['binary_sensor','available','tracking available'],['sensor','count','people'],['sensor','activity','activity'],['text','config','zone configuration']];
+// A new zone's name until it is given one, in the card's language (F18): "Zone 3", "Zona 3".
+const defaultName = id => tr('Zone {id}',{id});
+// That name in English and in every language the card has, so a zone drawn in any of them still counts as unnamed.
+export const defaultNames = id => ['Zone {id}',...Object.values(TRANSLATIONS).map(lines=>lines['Zone {id}'])].filter(Boolean).map(line=>line.replace('{id}',id));
 const escapeHTML = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone = value => value == null ? null : typeof value==='string' ? value : {...value};
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
@@ -310,6 +314,15 @@ h1{margin:0;font-size:20px;font-weight:600;line-height:1.2;white-space:nowrap;ov
 .live.fresh{background:color-mix(in srgb,var(--accent) 15%,var(--fp-bg));color:var(--accent-ink)}
 .live.fresh i{background:var(--accent);animation:fp-pulse 2.4s ease-out infinite}
 .live.problem{background:color-mix(in srgb,var(--warn) 15%,var(--fp-bg));color:var(--warn-ink)}
+.live{border:0;text-align:left}
+.live:disabled{cursor:default}
+.live .ic-mask{display:block;margin:0 -3px 0 -2px;opacity:.8}
+.header-actions .icon-btn{flex-shrink:0}
+.live:disabled .ic-mask{display:none}
+.live:not(:disabled):hover,.live[aria-expanded=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 40%,transparent)}
+header{position:relative}
+.live-note{position:absolute;top:calc(100% - 4px);right:58px;z-index:6;width:min(320px,calc(100% - 70px));padding:12px 14px;border-radius:14px;background:var(--fp-bg);box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:13px;line-height:1.45;color:var(--ink)}
+.live-note[hidden]{display:none}
 .icon-btn{display:inline-grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--ink)}
 .icon-btn:hover:not(:disabled){background:var(--hover)}
 .icon-btn.active{background:color-mix(in srgb,var(--accent) 18%,var(--fp-bg));color:var(--accent-ink)}
@@ -407,6 +420,7 @@ ha-card.light .target:not(.thing) .tlabel{fill:var(--ink)}
 .map-tools.more-open{flex-wrap:wrap}
 .map-hint{display:none;max-width:min(100%,720px);padding:7px 12px;border-radius:10px;background:var(--glass);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:var(--float);font-size:13px;line-height:1.4;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .map-hint.show{display:block}
+ha-card.offline .map-tools{display:none}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:0 14px;border:0;border-radius:10px;background:var(--inset);color:var(--ink);font-size:14px;font-weight:500;line-height:1.2;white-space:nowrap;text-align:left}
 .btn:hover:not(:disabled){background:var(--hover)}
@@ -600,6 +614,7 @@ select option{background:var(--fp-bg);color:var(--ink)}
   header{min-height:56px;padding:8px 6px 8px 16px}
   h1{flex-shrink:0;font-size:18px;overflow:visible}
   .header-actions{flex:1 1 0;justify-content:flex-end}
+  .live-note{right:8px;width:calc(100% - 16px)}
   .live{height:auto;min-height:30px;max-width:none;min-width:0;padding:4px 10px;border-radius:15px;font-size:12px;line-height:1.25;white-space:normal}
   .live span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
   .main{display:block;padding:0 8px 8px}
@@ -859,7 +874,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.builtIn=language;this.resizeObs?.disconnect();this.fontFamily=null;this.patternKey=null;this.themeBg=null;
         this.coarse=Boolean(globalThis.matchMedia?.('(pointer: coarse)').matches);
         this.shadowRoot.innerHTML=`<style>${STYLE}</style><ha-card>
-<header><h1>${tr('Room zones')}</h1><div class="header-actions"><div class="live" id="live"><i></i><span>${tr('Connecting')}</span></div><button class="icon-btn" data-action="settings" aria-label="${tr('Sensor settings')}" title="${tr('Settings')}">${maskIcon('settings',22)}</button></div></header>
+<header><h1>${tr('Room zones')}</h1><div class="header-actions"><button class="live" id="live" type="button" aria-expanded="false" aria-controls="live-note" disabled><i></i><span>${tr('Connecting')}</span>${maskIcon('help',14)}</button><button class="icon-btn" data-action="settings" aria-label="${tr('Sensor settings')}" title="${tr('Settings')}">${maskIcon('settings',22)}</button></div><div class="live-note" id="live-note" hidden></div></header>
 <div id="tracking-help" class="tracking-help" hidden></div>
 <div class="main"><section class="canvas-panel"><div class="map-wrap"><div class="map-canvas"><svg class="map" tabindex="0" aria-label="${tr('Room map. Drag empty space to pan, wheel to zoom, drag a zone to move it, drag corners to resize, click a dot to inspect a target.')}" role="img"><defs><pattern id="${u}-small" width="50" height="50" patternUnits="userSpaceOnUse"><path class="grid-minor" d="M 50 0 L 0 0 0 50" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern><pattern id="${u}-large" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#${u}-small)"/><path class="grid-major" d="M 100 0 L 0 0 0 100" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern><radialGradient id="${u}-cone" cx="0" cy="0" r="1000" gradientUnits="userSpaceOnUse"><stop offset="0" class="cone-a"/><stop offset="1" class="cone-b"/></radialGradient><clipPath id="${u}-range"><rect id="range" x="-400" y="-1000" width="800" height="1050"/></clipPath><clipPath id="${u}-range-local"><rect id="range-local" x="-400" y="-1000" width="800" height="1050"/></clipPath></defs><defs id="dyn-defs"></defs><rect class="map-bg" x="-3000" y="-3000" width="6000" height="6000"/><rect x="-3000" y="-3000" width="6000" height="6000" fill="url(#${u}-large)" clip-path="url(#${u}-range)"/><g id="sensor-frame"><path id="view-cone" d="M 0 0 L -1143 -2000 L 1143 -2000 Z" fill="url(#${u}-cone)" clip-path="url(#${u}-range-local)"/><g id="areas"></g><path id="range-outline" class="range-outline" d="" vector-effect="non-scaling-stroke"/></g><g id="zones"></g><g id="sensor"></g><g id="targets"></g><g id="pending-areas"></g></svg></div><div class="ruler-y" id="ruler-y"></div><div class="ruler-x" id="ruler-x"></div>
 <div class="map-top"><div class="map-tools"><button class="btn zone-switch" data-action="zone-mode" aria-label="${tr('Switch zone type')}">${icon('swap')}<span>${tr('Software zones')}</span></button><button class="btn tonal" data-action="draw">${icon('plus')}<span>${tr('Draw zone')}</span></button><button class="btn" data-action="areas">${icon('areas')}<span>${tr('Areas')}</span></button><label class="snap-wrap" title="${tr('Snap')}"><select class="snap-select" id="snap" aria-label="${tr('Grid snap')}"><option value="50">${tr('0.5 m grid')}</option><option value="10">${tr('0.1 m grid')}</option><option value="0">${tr('Free draw')}</option></select></label><button class="btn more" data-action="more" aria-label="${tr('More')}" title="${tr('More')}" aria-expanded="false">${icon('more')}</button></div><div class="map-hint" id="map-hint">${tr('Drag the grid to pan · wheel to zoom · click a zone to select')}</div></div>
@@ -880,6 +895,12 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.svg.addEventListener('focus',()=>{if(Date.now()-(this.pointerAt??0)>300)this.svg.classList.remove('by-pointer');});
         // Labels, handles and dots are sized in screen pixels, so a new size redraws the map, not just the rulers.
         if(globalThis.ResizeObserver)(this.resizeObs??=new ResizeObserver(entries=>{const r=entries.at(-1)?.contentRect;if(r)this.svgSize={w:r.width,h:r.height};this.renderMap();this.renderLive();})).observe(this.svg);
+        // The Live pill tells why positions are missing on a tap too, as a hover tooltip never shows on touch (F16). Another
+        // tap, a tap anywhere else or Esc closes it.
+        const live=this.shadowRoot.querySelector('#live');this.liveOpen=false;
+        live.addEventListener('click',()=>{this.liveOpen=!this.liveOpen;this.renderLive();});
+        this.shadowRoot.querySelector('ha-card').addEventListener('pointerdown',e=>{if(this.liveOpen&&!e.target.closest('#live,#live-note')){this.liveOpen=false;this.renderLive();}});
+        this.shadowRoot.querySelector('ha-card').addEventListener('keydown',e=>{if(e.key==='Escape'&&this.liveOpen){e.stopPropagation();this.liveOpen=false;this.renderLive();}},true);
         this.render();this.applyTheme();
     }
     // A light Home Assistant theme gets darker accents where the pale ones would vanish on white.
@@ -961,7 +982,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(action==='zone-mode'){this.switchZones();return;}
         if(action==='settings'){this.panel=this.panel==='settings'?'zones':'settings';this.render();if(this.panel==='settings'&&this.narrow())this.shadowRoot.querySelector('#settings')?.scrollIntoView?.({block:'start'});return;}
         if(action==='learn'){this.learn();return;}
-        if(action==='refresh'){this.press('refresh_configuration',tr('Asked the sensor for its current settings and areas.'));return;}
+        if(action==='refresh'){this.refresh();return;}
         if(this.saving)return;
         if(action==='save'){this.save();return;}
         if(action==='forget-target'){this.forgetTarget(this.target);return;}
@@ -1095,7 +1116,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const original=d.original&&d.original!=='unmanaged'?d.original:null;
             const bits=new Set(original?maskBits(original.mask_hex):[]);
             if(rect)for(const bit of opBits({rect,rotation:this.rotation},this.gridY0))d.tool==='remove'?bits.delete(bit):bits.add(bit);
-            if(bits.size)this.mark(d.id,{name:`Zone ${d.id}`,...original,mask_hex:maskHex(bits)}); // a bed stays a bed
+            if(bits.size)this.mark(d.id,{name:defaultName(d.id),...original,mask_hex:maskHex(bits)}); // a bed stays a bed
             else this.mark(d.id,d.original);
             d.empty=Boolean(original)&&!bits.size;
             this.renderMap();this.renderButtons();return;
@@ -1108,7 +1129,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(d.kind==='draw'){
             // A new zone keeps the map's turn, so it stays square with the room.
             const r=rectangleFromPoints(d.start,p,this.snap,rangeBox(this.rotation,this.limits));
-            z=r.x_max-r.x_min<10||r.y_max-r.y_min<10?d.original:{name:`Zone ${d.id}`,...r,absence_timeout:3,...(this.rotation?{rotation:this.rotation}:{})};
+            z=r.x_max-r.x_min<10||r.y_max-r.y_min<10?d.original:{name:defaultName(d.id),...r,absence_timeout:3,...(this.rotation?{rotation:this.rotation}:{})};
         }else if(d.kind==='move'){
             const a=turn(d.start,d.turn),b=turn(p,d.turn);
             z=moveRectangle(d.original,b.x-a.x,b.y-a.y,this.snap,rangeBox(d.original.rotation??0,this.limits));
@@ -1265,7 +1286,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         // A narrow one lets its tag reach past its edge rather than cut the name to a letter or two (S2).
         const tiny=width/k<40;if(tiny&&!occupied)return '';
         const room=Math.max(140,width/k-12)*k-2*pad-icon-tailW;
-        let name=tiny?'':z.name||`Zone ${id}`;
+        let name=tiny?'':z.name||defaultName(id);
         if(this.measure(name)*k>room){while(name.length>1&&this.measure(`${name}…`)*k>room)name=name.slice(0,-1);name=`${name.trimEnd()}…`;}
         const w=name?this.measure(name)*k+2*pad+icon+tailW:2*pad+icon+tailW-4*k;
         // A turned zone gets its tag on the turned corner, still upright.
@@ -1333,8 +1354,12 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(helpEl){helpEl.hidden=!help;if(help)helpEl.textContent=help;}
         const held=!fresh&&this.trackingValue('tracking_status')==='held';
         live.classList.toggle('fresh',fresh);live.classList.toggle('problem',!fresh&&!held&&!help);live.querySelector('span').textContent=help?tr('Live dots need admin or sensors'):fresh?trn(targets.length,'Live · {n} target','Live · {n} targets'):held?tr('Positions paused'):tr('Positions unavailable');
-        live.title=help??(fresh?'':held?tr('No new positions: nobody is moving, or the sensor paused them. Zones keep their last state while the sensor still detects someone, and empty when it detects nobody.')
-            :tr('No position reports from the sensor in the last 30 seconds. Check that the FP400 is online in Zigbee2MQTT. If this lasts, set Mounted on and Wall position in Settings.'));
+        const why=help||fresh?'':held?tr('No new positions: nobody is moving, or the sensor paused them. Zones keep their last state while the sensor still detects someone, and empty when it detects nobody.')
+            :tr('No position reports from the sensor in the last 30 seconds. Check that the FP400 is online in Zigbee2MQTT. If this lasts, set Mounted on and Wall position in Settings.');
+        // The reason also opens under the pill on a tap; help that needs it is already shown under the header.
+        live.title=help??why;live.disabled=!why;if(!why)this.liveOpen=false;
+        live.setAttribute('aria-expanded',String(Boolean(this.liveOpen)));
+        const note=this.shadowRoot.querySelector('#live-note');note.hidden=!this.liveOpen;if(note.textContent!==why)note.textContent=why;
         const k=this.px(),seen=targets.find(t=>t.id===this.target);
         if(seen)this.targetAt={x:seen.x,y:seen.y};
         // A still dot is a ring, what is not a person is amber and named, and a dot that zones ignore fades. Numbers show on
@@ -1347,8 +1372,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         // Where the selected target was last seen, so a flickering ghost can still be dealt with.
         if(this.target!==null&&!seen&&this.targetAt){const a=turn(this.targetAt,-this.rotation);html+=`<g class="target lost"><circle cx="${a.x}" cy="${-a.y}" r="${11*k}" vector-effect="non-scaling-stroke"/><text x="${a.x+14*k}" y="${-a.y-10*k}" font-size="${11*k}">${this.target+1}</text></g>`;}
         setHtml(this.shadowRoot.querySelector('#targets'),html);
-        // Zones that never arrive must not look deleted: after a while, say why they are missing.
-        if(!this.firstFit&&this.startedAt&&Date.now()-this.startedAt>this.loadingGrace){
+        // Zones that never arrive must not look deleted: after a while, say why they are missing. Offline is clear at once.
+        if(!this.firstFit&&this.startedAt&&(Date.now()-this.startedAt>this.loadingGrace||this.offline())){
             const problem=this.deviceNote??this.loadingProblem();
             if(problem!==this.lastProblem){this.lastProblem=problem;this.notice(problem,'error');}
         }
@@ -1361,6 +1386,11 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(zones.some(z=>z==='unavailable'))return tr('Zigbee2MQTT or the FP400 is offline right now. Your zones are kept in Zigbee2MQTT and come back when it reconnects.');
         return tr('Zigbee2MQTT has not sent your saved zones yet. After a restart this can take a minute.');
     }
+    // Zigbee2MQTT or the FP400 is down: Home Assistant has this kind's zone controls, and every one of them is unavailable.
+    // Unlike zones still on their way, that needs no wait (L12).
+    offline(){const zones=[1,2,3,4,5,6,7,8].map(id=>this.state('text',this.zoneKey(id,'config'))).filter(z=>z!==undefined);return zones.length>0&&zones.every(z=>z==='unavailable');}
+    // Offline before the zones could be read: the card says so, shows no count and keeps its editing tools away.
+    get waitingOffline(){return !this.zonesKnown&&this.offline();}
     renderList(){
         const rows=[];
         for(let id=1;id<=8;id++){
@@ -1369,7 +1399,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const count=Number(this.state('sensor',this.zoneKey(id,'count'))),activity=this.native?null:this.state('sensor',`software_zone_${id}_activity`);
             const people=count>0?` · ${trn(count,'{n} person','{n} people')}${['moving','still'].includes(activity)?`, ${tr(activity)}`:''}`:'';
             const status=this.native?this.nativeStatus(id):null;
-            rows.push({id,name:z==='unmanaged'||removed==='unmanaged'?`Zone ${id}`:(z||removed).name,z,dot:!dirty&&fresh&&on,count:count>1?String(count):'',status:removed?tr('Will be removed'):dirty?tr('Unsaved changes'):status==='pending'?tr('Saving…'):status==='error'?tr('Write failed'):z==='unmanaged'?`${tr('Shape unknown')}${fresh?on?` · ${tr('Occupied')}${people}`:` · ${tr('Empty')}`:''}`:!fresh?this.native?tr('Waiting for sensor'):tr('Waiting for positions'):on?`${tr('Occupied')}${people}`:tr('Empty')});
+            rows.push({id,name:z==='unmanaged'||removed==='unmanaged'?defaultName(id):(z||removed).name,z,dot:!dirty&&fresh&&on,count:count>1?String(count):'',status:removed?tr('Will be removed'):dirty?tr('Unsaved changes'):status==='pending'?tr('Saving…'):status==='error'?tr('Write failed'):z==='unmanaged'?`${tr('Shape unknown')}${fresh?on?` · ${tr('Occupied')}${people}`:` · ${tr('Empty')}`:''}`:!fresh?this.native?tr('Waiting for sensor'):tr('Waiting for positions'):on?`${tr('Occupied')}${people}`:tr('Empty')});
         }
         // Rows are rebuilt only when names or selection change; live status updates in place, so clicks are never lost.
         const list=this.shadowRoot.querySelector('#zone-list');
@@ -1380,7 +1410,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const row=list.querySelector(`[data-zone="${r.id}"]`),small=row.querySelector('small'),occ=row.querySelector('.occ'),n=occ.querySelector('b');
             if(small.textContent!==r.status){small.textContent=r.status;small.title=r.status;}occ.hidden=!r.dot;if(n.textContent!==r.count)n.textContent=r.count;
         }
-        this.shadowRoot.querySelector('#zone-count').textContent=`${rows.filter(r=>r.z).length} / 8`;
+        // Until the zones are read, the count is not known: '0 / 8' would read as no zones (L12).
+        this.shadowRoot.querySelector('#zone-count').textContent=this.zonesKnown?`${rows.filter(r=>r.z).length} / 8`:'– / 8';
     }
     // A form field: the label, and the unit inside the box (from "Width · m").
     field(label,input){const [text,unit]=label.split(' · ');return `<label class="field"><span class="field-label">${text}</span><span class="input-wrap">${input}${unit?`<i class="suffix">${unit}</i>`:''}</span></label>`;}
@@ -1443,8 +1474,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(!this.mounted||this.panel!=='settings')return;
         const groups=SETTINGS.map(([title,items])=>{const rows=items.map(item=>this.settingRow(...item)).join('');return rows?`<div class="set-block"><h3 class="group-title"><span class="cap">${tr(title).toLocaleUpperCase(language)}</span></h3><div class="set-group">${rows}</div></div>`:'';}).join('');
         const learned=Date.parse(this.trackingValue('learning_result_time')),room=[];
-        if(this.available('button','spatial_learning'))room.push(`<button class="btn ${this.learnArmed?'primary':'tonal'} wide" data-action="learn">${icon('learn')}<span>${this.learnArmed?tr('Room empty? Press again to start'):tr('Learn the empty room')}</span></button><p class="small-note">${tr('Teaches the sensor what your empty room looks like.')} ${Number.isFinite(learned)?tr('Last done {time}.',{time:new Date(learned).toLocaleString()}):''}</p>`);
-        if(this.available('button','refresh_configuration'))room.push(`<button class="btn wide" data-action="refresh">${icon('refresh')}<span>${tr('Read settings from the sensor')}</span></button><p class="small-note">${tr('Use this when the settings or areas here do not match the sensor, for example after a change in the Aqara app.')}</p>`);
+        const learning=this.learnBefore!==undefined;
+        if(this.available('button','spatial_learning'))room.push(`<button class="btn ${this.learnArmed?'primary':'tonal'} wide" data-action="learn" ${learning?'disabled':''}>${learning?icon('spinner'):icon('learn')}<span>${learning?tr('Learning…'):this.learnArmed?tr('Room empty? Press again to start'):tr('Learn the empty room')}</span></button><p class="small-note">${tr('Teaches the sensor what your empty room looks like.')} ${Number.isFinite(learned)?tr('Last done {time}.',{time:new Date(learned).toLocaleString()}):''}</p>`);
+        if(this.available('button','refresh_configuration'))room.push(`<button class="btn wide" data-action="refresh" ${this.refreshing?'disabled':''}>${icon('refresh')}<span>${tr('Read settings from the sensor')}</span></button><p class="small-note">${tr('Use this when the settings or areas here do not match the sensor, for example after a change in the Aqara app.')}</p>`);
         setHtml(this.shadowRoot.querySelector('#settings'),`<div class="settings-head"><button class="icon-btn" data-action="settings" aria-label="${tr('Close settings')}" title="${tr('Close settings')}">${icon('back',22)}</button><div><h2 class="section-title"><span class="cap">${tr('SENSOR SETTINGS')}</span></h2><p class="small-note">${tr('Changes apply right away.')}</p></div></div>${groups||`<div class="empty">${tr('No settings found. Update the FP400 converter in Zigbee2MQTT.')}</div>`}${room.length?`<div class="set-block"><h3 class="group-title"><span class="cap">${tr('ROOM')}</span></h3><div class="set-group room">${room.join('')}</div></div>`:''}`);
     }
     settingRow(domain,key,label,extra){
@@ -1494,23 +1526,37 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     checkLearningResult(){
         const time=this.trackingValue('learning_result_time');
         if(this.learnBefore===undefined||!Number.isFinite(Date.parse(time))||Date.parse(time)<=Date.parse(this.learnBefore)||this.state('sensor','learning_state')!=='result_received')return false;
-        clearTimeout(this.learnResultTimer);this.learnBefore=undefined;
+        clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.renderSettings();
+        // 0 is the sensor's usual success; any other code is shown as a problem (F11).
         const code=Number(this.state('sensor','learning_result_code'));
-        if(code>0)this.notice(tr('Room learning finished with code {code}.',{code}));else this.notice(tr('Room learning finished.'),'success');
+        if(Number.isFinite(code)&&code!==0)this.notice(tr('Room learning finished with code {code}.',{code}),'error');else this.notice(tr('Room learning finished.'),'success');
         return true;
     }
-    // Learning needs an empty room, so the first press only asks.
+    // Learning needs an empty room, so the first press only asks. A second press within half a second is the same
+    // double-click, so it cannot skip the question; the question goes away with the 8 s it waits for (F11).
     async learn(){
-        if(this.learnBefore!==undefined)return;
+        if(this.learnBefore!==undefined||(this.learnArmed&&Date.now()-this.learnArmedAt<500))return;
         clearTimeout(this.learnTimer);
-        if(!this.learnArmed){this.learnArmed=true;this.learnTimer=setTimeout(()=>{this.learnArmed=false;this.renderSettings();},8000);this.notice(tr('Leave the room empty, then press again. It takes about 10 seconds.'));this.renderSettings();return;}
-        this.learnArmed=false;this.renderSettings();
-        this.learnBefore=this.trackingValue('learning_result_time')??'';
+        if(!this.learnArmed){
+            const ask=tr('Leave the room empty, then press again. It takes about 10 seconds.');
+            this.learnArmed=true;this.learnArmedAt=Date.now();
+            this.learnTimer=setTimeout(()=>{this.learnArmed=false;this.renderSettings();if(this.shadowRoot.querySelector('#message')?.textContent===ask)this.notice('');},8000);
+            this.notice(ask);this.renderSettings();return;
+        }
+        // While it runs the button says so and can't be pressed (F8).
+        this.learnArmed=false;this.learnBefore=this.trackingValue('learning_result_time')??'';this.renderSettings();
         try{await this._hass.callService('button','press',{entity_id:this.entity('button','spatial_learning')});}
-        catch(error){this.learnBefore=undefined;this.notice(error?.message??String(error),'error');return;}
+        catch(error){this.learnBefore=undefined;this.renderSettings();this.notice(error?.message??String(error),'error');return;}
         if(this.learnBefore===undefined||this.checkLearningResult())return;
         this.notice(tr('Learning the room. Stay out for about 10 seconds.'),'success');
-        this.learnResultTimer=setTimeout(()=>{this.learnBefore=undefined;this.notice(tr('No learning result from the sensor after 30 seconds. Try again with the room empty.'),'error');},30000);
+        this.learnResultTimer=setTimeout(()=>{this.learnBefore=undefined;this.renderSettings();this.notice(tr('No learning result from the sensor after 30 seconds. Try again with the room empty.'),'error');},30000);
+    }
+    // The button rests for a moment after a press, so a double-click asks the sensor only once (F12).
+    async refresh(){
+        if(this.refreshing)return;
+        this.refreshing=true;this.renderSettings();
+        await Promise.all([this.press('refresh_configuration',tr('Asked the sensor for its current settings and areas.')),new Promise(resolve=>setTimeout(resolve,1500))]);
+        this.refreshing=false;this.renderSettings();
     }
     // The sensor drops the track; a real person is picked up again within seconds.
     async forgetTarget(id){
@@ -1588,6 +1634,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const [first,...rest]=hintText.split(' · ');
         setHtml(hint,`${escapeHTML(first)}${rest.length?`<span class="rest"> · ${escapeHTML(rest.join(' · '))}</span>`:''}`);hint.title=hintText;
         hint.classList.toggle('show',this.mode!=='select'||(Boolean(this.selected)&&this.target===null&&!this.coarse&&!this.narrow()));
+        // Nothing can be drawn or switched while Zigbee2MQTT is down, so the tools step aside until it is back (L12).
+        root.querySelector('ha-card').classList.toggle('offline',this.waitingOffline);
         this.renderBar();
     }
     // Edits waiting for Save: zones, painted area shapes and cleared area types.
@@ -1626,9 +1674,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         }
     }
     // Admins get entities named after the zone: "Desk occupancy", or "Desk sensor occupancy" for a native zone, so the two
-    // kinds never share a name. A zone still called "Zone 1" and an empty slot keep Home Assistant's own names, which say
-    // which kind they are ("Software zone 1 occupancy", #25). Only those and names the card gave change, never one typed by
-    // hand. The registry has the plain name: since Home Assistant 2026.11 the friendly name also starts with the device's.
+    // kinds never share a name. A zone still called "Zone 1" (or "Zona 1", in any language the card has) and an empty slot
+    // keep Home Assistant's own names, which say which kind they are ("Software zone 1 occupancy", #25). Only those and
+    // names the card gave change, never one typed by hand. The registry has the plain name: since Home Assistant 2026.11
+    // the friendly name also starts with the device's.
     async nameEntities(kind,zones,before=zones){
         if(!this._hass.user?.is_admin||!this._hass.callWS)return;
         const items=ENTITY_NAMES.filter(([,key])=>kind==='software'||!['available','activity'].includes(key));
@@ -1636,13 +1685,13 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         let entries;
         try{entries=await this._hass.callWS({type:'config/entity_registry/get_entries',entity_ids:Object.keys(zones).flatMap(id=>items.map(([domain,key])=>entity(id,domain,key)))});}catch{return;}
         for(const [id,z] of Object.entries(zones)){
-            const unnamed=`Zone ${id}`,given=/^(.+) zone configuration$/.exec(entries?.[entity(id,'text','config')]?.name??'')?.[1];
+            const unnamed=defaultNames(id),given=/^(.+) zone configuration$/.exec(entries?.[entity(id,'text','config')]?.name??'')?.[1];
             for(const [domain,key,label,device_class] of items){
                 const entity_id=entity(id,domain,key),entry=entries?.[entity_id];if(!entry)continue;
                 // Before 0.7.3 native names had no "sensor" in them.
                 const names=name=>kind==='native'?[`${name} sensor ${label}`,`${name} ${label}`]:[`${name} ${label}`];
-                if(entry.name&&![before[id]?.name,given,unnamed].some(name=>name&&names(name).includes(entry.name)))continue;
-                const name=z&&z.name!==unnamed?names(z.name)[0]:null,change={};
+                if(entry.name&&![before[id]?.name,given,...unnamed].some(name=>name&&names(name).includes(entry.name)))continue;
+                const name=z&&!unnamed.includes(z.name)?names(z.name)[0]:null,change={};
                 if(name!==(entry.name||null))change.name=name;
                 if(z&&device_class&&!entry.device_class&&!entry.original_device_class)change.device_class=device_class;
                 if(!Object.keys(change).length)continue;
@@ -1842,6 +1891,7 @@ export const TRANSLATIONS={
         'Live MQTT subscription failed. Verify the Home Assistant MQTT integration, or enable the tracking entities.':"Collegamento MQTT in tempo reale non riuscito. Controlla l'integrazione MQTT di Home Assistant, o attiva le entità di tracciamento.",
         'Live dots need a Home Assistant administrator account, or enable these HA entities: {names}.':'I pallini in tempo reale richiedono un account amministratore di Home Assistant, oppure attiva queste entità: {names}.',
         'Live MQTT is unavailable. Check the HA MQTT integration or enable these entities: {names}.':"MQTT in tempo reale non disponibile. Controlla l'integrazione MQTT di HA o attiva queste entità: {names}.",
+        'Zone {id}':'Zona {id}',
         'Zone {id} empty delay':'Ritardo assenza zona {id}',
         'Zone {id} was saved after all.':'La zona {id} è stata salvata comunque.',
         'Zone {id} has an unreadable saved setting. It has not been replaced.':"La zona {id} ha un'impostazione salvata illeggibile. Non è stata sostituita.",
@@ -1967,6 +2017,7 @@ export const TRANSLATIONS={
         'Room learning finished with code {code}.':'Apprendimento della stanza finito con codice {code}.',
         'Room learning finished.':'Apprendimento della stanza finito.',
         'Leave the room empty, then press again. It takes about 10 seconds.':'Lascia la stanza vuota, poi premi di nuovo. Ci vogliono circa 10 secondi.',
+        'Learning…':'Sto imparando…',
         'Learning the room. Stay out for about 10 seconds.':'Sto imparando la stanza. Resta fuori per circa 10 secondi.',
         'No learning result from the sensor after 30 seconds. Try again with the room empty.':'Nessun risultato dal sensore dopo 30 secondi. Riprova con la stanza vuota.',
         'Asked the sensor to forget target {n}…':'Chiesto al sensore di dimenticare il rilevamento {n}…',
