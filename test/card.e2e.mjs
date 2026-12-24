@@ -638,6 +638,7 @@ const scenarios = {
         check('X5 the read-only "unknown" mounting value is not offered', JSON.stringify(options) === '["wall","ceiling"]', options);
         await btn(page, 'learn').click();
         check('X6 Learn asks first and sends nothing', (await calls(page)).length === 4, await calls(page));
+        await page.waitForTimeout(600); // a second press within 0.5 s is the same double-click (F11)
         await btn(page, 'learn').click();
         await page.waitForTimeout(100);
         check('X7 clearing the old result does not finish learning',await page.evaluate(()=>document.querySelector('fp400-zone-card').learnBefore!==undefined),await st(page));
@@ -1147,6 +1148,133 @@ const scenarios = {
         const other = await open('?lang=xx');
         check('LANG11 a language the card does not have shows English', await other.locator('fp400-zone-card h1').textContent() === 'Room zones');
         noErrors('LANG12', other); await other.close();
+    },
+    async F11() { // review 2026-12-24 F11 + F8: Learn needs two deliberate presses, says when it is learning, and tidies up
+        const page = await open('?mqtt&admin&latency=300');
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        const learn = btn(page, 'learn'), presses = async () => (await calls(page)).filter(c => c.entity_id === 'button.spatial_learning').length;
+        const look = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, b = r.querySelector('[data-action="learn"]'); return {label: b.textContent.trim(), disabled: b.disabled, message: r.querySelector('#message').textContent.trim(), bar: r.querySelector('#savebar').dataset.state}; });
+        await learn.dblclick();
+        await page.waitForTimeout(150);
+        let s = await look();
+        check('F11.1 a double-click only asks: nothing is sent and the button waits for the second press', await presses() === 0 && s.label === 'Room empty? Press again to start' && /^Leave the room empty/.test(s.message), s);
+        await page.waitForTimeout(500);
+        await slowClick(learn, page);
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').shadowRoot.querySelector('[data-action="learn"]').disabled, null, {timeout: 2000}).catch(() => {});
+        s = await look();
+        check('F11.2 a deliberate second press starts learning, and the button says so and is turned off', await presses() === 1 && s.label === 'Learning…' && s.disabled, s);
+        const box = await learn.boundingBox();
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        check('F11.3 a press while it learns sends nothing', await presses() === 1, await calls(page));
+        await waitMessage(page, /^Room learning finished\.$/, 8000);
+        s = await look();
+        check('F11.4 when the sensor reports, the button is back', s.label === 'Learn the empty room' && !s.disabled, s);
+        await slowClick(learn, page);
+        s = await look();
+        check('F11.5 a single press asks again', s.label === 'Room empty? Press again to start' && /^Leave the room empty/.test(s.message), s);
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').shadowRoot.querySelector('[data-action="learn"]').textContent.trim() === 'Learn the empty room', null, {timeout: 9000}).catch(() => {});
+        s = await look();
+        check('F11.6 when the 8 s are up, the question is gone from the button and from the message', s.label === 'Learn the empty room' && s.message === '' && s.bar === 'idle' && await presses() === 1, s);
+        noErrors('F11.7', page); await page.close();
+    },
+    async F12() { // review 2026-12-24 F12: 'Read settings from the sensor' asks once per click
+        const page = await open('?admin');
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        const refresh = btn(page, 'refresh'), asked = async () => (await calls(page)).filter(c => c.entity_id === 'button.refresh_configuration').length;
+        await refresh.dblclick();
+        await page.waitForTimeout(150);
+        check('F12.1 a double-click asks the sensor once', await asked() === 1, await calls(page));
+        check('F12.2 the button rests for a moment', await refresh.isDisabled());
+        await waitMessage(page, /^Asked the sensor for its current settings and areas\.$/);
+        await page.waitForFunction(() => !document.querySelector('fp400-zone-card').shadowRoot.querySelector('[data-action="refresh"]').disabled, null, {timeout: 3000}).catch(() => {});
+        await slowClick(refresh, page);
+        await page.waitForTimeout(100);
+        check('F12.3 a later click asks again', await asked() === 2, await calls(page));
+        noErrors('F12.4', page); await page.close();
+    },
+    async F16() { // review 2026-12-24 F16: on touch, the Live pill's reason and the settings hints can be read without hovering
+        const page = await open('?held&phone=1', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+        const pill = page.locator('fp400-zone-card #live');
+        const note = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, n = r.querySelector('#live-note'), b = n.getBoundingClientRect(); return {shown: !n.hidden && b.height > 0 && b.top >= 0 && b.bottom <= innerHeight, text: n.textContent, expanded: r.querySelector('#live').getAttribute('aria-expanded'), tip: r.querySelector('#live').title}; });
+        let s = await note();
+        check('F16.1 the reason is hidden at first', !s.shown && s.expanded === 'false', s);
+        await pill.tap();
+        s = await note();
+        check('F16.2 tapping the pill shows its reason under it, the same words as the tooltip', s.shown && s.expanded === 'true' && /keep their last state/.test(s.text) && s.text === s.tip, s);
+        await pill.tap();
+        check('F16.3 a second tap closes it', !(await note()).shown);
+        await pill.tap();
+        const map = await page.locator('fp400-zone-card svg.map').boundingBox();
+        await page.touchscreen.tap(map.x + 30, map.y + map.height - 60);
+        check('F16.4 a tap anywhere else closes it', !(await note()).shown, await note());
+        // The settings hints are text under each control, and a long one opens on a tap.
+        await page.locator('fp400-zone-card header [data-action="settings"]').tap();
+        const hints = await page.evaluate(() => [...document.querySelector('fp400-zone-card').shadowRoot.querySelectorAll('.hint')].map(p => ({key: p.dataset.hint, height: p.getBoundingClientRect().height, text: p.textContent, whole: p.scrollHeight <= p.clientHeight + 1, long: p.classList.contains('long')})));
+        const byKey = Object.fromEntries(hints.map(h => [h.key, h]));
+        check('F16.5 Forget still dots, Zones count only people and Turn the map show their hints as text', ['forget_still_targets', 'people_only', 'map_rotation'].every(k => byKey[k]?.height > 10 && byKey[k].text.length > 40) && hints.every(h => h.whole || h.long), hints);
+        await page.locator('fp400-zone-card .hint[data-hint="forget_still_targets"]').tap();
+        const opened = await page.locator('fp400-zone-card .hint[data-hint="forget_still_targets"]').evaluate(p => p.classList.contains('open') && p.scrollHeight <= p.clientHeight + 1);
+        check('F16.6 a long hint opens in full on a tap', opened);
+        noErrors('F16.7', page); await page.close();
+        // Desktop: Esc closes it, and with fresh positions there is no reason to show.
+        const desk = await open('?held');
+        await desk.locator('fp400-zone-card #live').click();
+        const open1 = await desk.evaluate(() => !document.querySelector('fp400-zone-card').shadowRoot.querySelector('#live-note').hidden);
+        await desk.keyboard.press('Escape');
+        const closed = await desk.evaluate(() => document.querySelector('fp400-zone-card').shadowRoot.querySelector('#live-note').hidden);
+        check('F16.8 a click opens it and Esc closes it', open1 && closed, {open1, closed});
+        noErrors('F16.9', desk); await desk.close();
+        const live = await open();
+        const fresh = await live.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {pill: r.querySelector('#live').textContent.trim(), disabled: r.querySelector('#live').disabled, hidden: r.querySelector('#live-note').hidden}; });
+        check('F16.10 with live positions the pill has nothing to explain', fresh.pill === 'Live · 2 targets' && fresh.disabled && fresh.hidden, fresh);
+        noErrors('F16.11', live); await live.close();
+    },
+    async F18() { // review 2026-12-24 F18: a new zone is named in the card's language, and that name still counts as unnamed
+        const page = await open('?lang=it&admin&registry&latency=50');
+        await page.waitForFunction(() => window.__sim.ws.includes('config/entity_registry/get_entries'));
+        await btn(page, 'draw').click(); await drag(page, [100, 400], [250, 550]);
+        const shown = await page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {row: r.querySelector('.zone-row[data-zone="3"] strong')?.textContent, tag: r.querySelector('.zone-label[data-map-zone="3"] .pill-text')?.textContent, name: r.querySelector('input[data-field="name"]')?.value}; });
+        check('F18.1 the new zone is "Zona 3" on the map, in the list and in its name box', shown.row === 'Zona 3' && shown.tag === 'Zona 3' && shown.name === 'Zona 3', shown);
+        await btn(page, 'save').click(); await waitIdle(page);
+        await page.waitForTimeout(200);
+        let r = await page.evaluate(() => ({value: window.__sim.calls.filter(c => /software_zone_3_config$/.test(c.entity_id)).at(-1)?.value, friendly: window.__sim.friendly('software_zone_3_occupancy')}));
+        check('F18.2 Save writes "Zona 3", and its entities keep Home Assistant\'s own names', /"name":"Zona 3"/.test(r.value) && r.friendly === 'FP400 Software zone 3 occupancy', r);
+        await page.locator('fp400-zone-card .zone-row[data-zone="3"]').click();
+        const name = page.locator('fp400-zone-card input[data-field="name"]');
+        await name.click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('Studio'); await page.keyboard.press('Enter');
+        await btn(page, 'save').click(); await waitIdle(page);
+        await page.waitForTimeout(200);
+        r = await page.evaluate(() => ({friendly: window.__sim.friendly('software_zone_3_occupancy')}));
+        check('F18.3 a real name is still given to its entities', r.friendly === 'FP400 Studio occupancy', r);
+        noErrors('F18.4', page); await page.close();
+    },
+    async L12() { // review 2026-12-24 L12: Zigbee2MQTT down shows one calm offline message at once, and no tools
+        const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+        page.errors = []; page.on('pageerror', e => page.errors.push(String(e)));
+        await page.goto(BASE + '?admin&offline');
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card')?.mounted);
+        await page.waitForTimeout(500);
+        const look = () => page.evaluate(() => {
+            const c = document.querySelector('fp400-zone-card'), r = c.shadowRoot, q = s => r.querySelector(s), shown = el => { const b = el.getBoundingClientRect(); return b.width > 2 && b.height > 2 && !el.closest('[hidden], .dup, .savebar[data-state=idle]'); };
+            return {list: q('#zone-list').textContent.trim(), skeleton: r.querySelectorAll('#zone-list .skeleton').length, count: q('#zone-count').textContent, bar: q('#savebar').dataset.state, tools: shown(q('.map-tools')), draw: shown(q('[data-action="draw"]')), empty: !q('#map-empty').hidden, offlineTexts: [...r.querySelectorAll('*')].filter(el => el.children.length === 0 && /offline right now/.test(el.textContent) && shown(el)).length};
+        });
+        let s = await look();
+        check('L12.1 the offline line shows at once, not after 15 s of loading', /offline right now/.test(s.list) && s.skeleton === 0, s);
+        check('L12.2 it shows once, and the save bar stays away', s.offlineTexts === 1 && s.bar === 'idle', s);
+        check('L12.3 the zone count does not read as no zones', s.count === '– / 8', s);
+        check('L12.4 the drawing tools step aside', !s.tools && !s.draw && !s.empty, s);
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        const settings = await page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {inputs: r.querySelectorAll('#settings [data-setting]').length, enabled: r.querySelectorAll('#settings [data-setting]:not(:disabled)').length}; });
+        check('L12.5 Settings still open, read only', settings.inputs > 0 && settings.enabled === 0, settings);
+        await page.locator('fp400-zone-card #settings [data-action="settings"]').click();
+        await page.evaluate(() => window.__sim.online());
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card').loaded.size === 8, null, {timeout: 5000}).catch(() => {});
+        await page.waitForTimeout(200);
+        s = await look();
+        check('L12.6 when Zigbee2MQTT is back, everything returns without a reload', /Desk/.test(s.list) && /Bed/.test(s.list) && !/offline/.test(s.list) && s.count === '2 / 8' && s.tools && s.draw && s.offlineTexts === 0, s);
+        const pill = await page.locator('fp400-zone-card #live').textContent();
+        check('L12.7 live positions are back too', pill.trim() === 'Live · 2 targets', pill);
+        noErrors('L12.8', page); await page.close();
     },
 };
 
