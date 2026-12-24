@@ -886,14 +886,14 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     }
     connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted){this.offCheck();this.renderLive();this.renderBar();this.applyTheme();}},1000);if(this.mounted)this.resizeObs?.observe(this.svg);this.listenOutside(true);void this.ensureTrackingSubscription();}
     disconnectedCallback(){clearInterval(this.clock);this.clock=null;clearTimeout(this.learnTimer);clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.resizeObs?.disconnect();this.listenOutside(false);this.stopTrackingSubscription();}
-    // Keys still reach the card when a click on it left the keyboard focus nowhere (on a plain part of the card, or on a
-    // control that was drawn anew): Esc and the arrows then work as on the map, until something else is used (F3).
+    // Esc still reaches the card when a click on it left the keyboard focus nowhere (on a plain part of the card, or on a
+    // control that was drawn anew), until something else is used (F3). The arrows do not: there they scroll the page.
     listenOutside(on){
         const doc=globalThis.document;if(!doc?.addEventListener)return;
         this.outside??={
             pointerdown:e=>{this.lastUsed=e.composedPath().includes(this);this.refocus=null;},
             focusin:e=>{this.lastUsed=e.composedPath().includes(this);this.refocus=null;},
-            keydown:e=>{if(this.lastUsed&&!e.defaultPrevented&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.composedPath().includes(this)&&this.focusNowhere())this.keyDown(e,true);},
+            keydown:e=>{if(e.key==='Escape'&&this.lastUsed&&!e.defaultPrevented&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.composedPath().includes(this)&&this.focusNowhere())this.keyDown(e,true);},
         };
         for(const [type,listener] of Object.entries(this.outside))doc[on?'addEventListener':'removeEventListener'](type,listener,type!=='keydown');
     }

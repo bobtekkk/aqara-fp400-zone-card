@@ -1570,7 +1570,7 @@ const scenarios = {
         const bed = (await look()).bed;
         await page.keyboard.press('ArrowUp');
         v = await look();
-        check('FOCUS11 the arrows still move the selected zone', v.bed.y_min === bed.y_min + 50, {bed, v});
+        check('FOCUS11 there the arrows are the page\'s: the selected zone stays put', v.bed.y_min === bed.y_min, {bed, v});
         await page.locator('fp400-zone-card [data-target="1"]').click();
         await page.locator('fp400-zone-card h1').click();
         await page.keyboard.press('Escape');
