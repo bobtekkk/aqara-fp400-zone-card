@@ -86,13 +86,14 @@ test('card-logic-7: a zone outside the map can be renamed and get a new empty de
     edit('x','-1.5');assert.match(c.message,/within the sensor's range/);assert.deepEqual(c.drafts[1],{...behind,name:'Hallway',absence_timeout:10},'not moved');
 });
 
-test('card-logic-8: Esc in a field keeps the unsaved area edits; Esc on the map still cancels them',()=>{
+test('card-logic-8: Esc in a field keeps the unsaved area edits; Esc on the map leaves Areas and keeps them too (F2)',()=>{
     const c=editor(),field={closest:selector=>/input/.test(selector)?field:null};
     c.mode='areas';c.pendingAreas=[{type:'interference',op:'add',rect:{x_min:0,x_max:100,y_min:0,y_max:100}}];
     c.keyDown({key:'Escape',target:field});
     assert.equal(c.pendingAreas.length,1);assert.equal(c.mode,'areas');
     c.svg={};c.keyDown({key:'Escape',target:c.svg});
-    assert.equal(c.pendingAreas.length,0);assert.equal(c.mode,'select');
+    assert.equal(c.pendingAreas.length,1,'only Discard drops area edits');assert.equal(c.mode,'select');
+    assert.equal(c.message,'1 unsaved area edit. Save to apply, or Discard to drop it.');
 });
 
 test('card-logic-10: live dots do not need this browser\'s clock to match the Zigbee2MQTT host\'s',async()=>{

@@ -141,7 +141,7 @@ const scenarios = {
         await page.locator('fp400-zone-card header [data-action="settings"]').click();
         await page.locator('fp400-zone-card svg.map').focus(); await page.keyboard.press('Escape');
         s = await st(page);
-        check('EDIT1.3 Esc on the map still cancels the area edits', s.pending.length === 0 && s.mode === 'select' && /1 unsaved area edit removed/.test(s.message), s);
+        check('EDIT1.3 Esc on the map leaves Areas and keeps the area edit for Save or Discard (F2)', s.pending.length === 1 && s.dashed === 1 && s.mode === 'select' && s.message === '1 unsaved area edit. Save to apply, or Discard to drop it.', s);
         check('EDIT1.4 nothing was sent', (await calls(page)).length === 0 && (await sim(page)).calls.length === 0, await calls(page));
         noErrors('EDIT1.5', page); await page.close();
     },
@@ -199,36 +199,41 @@ const scenarios = {
             noErrors('RENAMED',page);await page.close();
         }
     },
-    async A() { // drawn and then cancelled: nothing stays behind
+    async A() { // drawn, then Done: the edit waits for Save or Discard, and Discard leaves nothing behind (F2)
         const page = await open();
         await btn(page, 'areas').click();
         let s = await st(page);
         check('A1 Areas opens the area tool on Ignore spot', s.mode === 'areas' && s.areasActive && s.areaType === 'interference', s);
+        check('A1b in Areas the button says Done, never Cancel', s.areasLabel === 'Done', s);
         await drag(page, [-300, 250], [-150, 400]);
         s = await st(page);
         check('A2 the drawn area shows as pending', s.dashed === 1 && s.cells === 9, s);
+        check('A2b the message names a button that is there', s.message === '1 unsaved area edit. Save to apply, or Discard to drop it.', s);
         await btn(page, 'areas').click();
         s = await st(page);
-        check('A3 Cancel removes the drawn area from the map', s.dashed === 0 && s.pending.length === 0 && s.cells === 0, s);
-        check('A4 Cancel closes the tool and resets the button', s.mode === 'select' && !s.areasActive && /Areas/.test(s.areasLabel) && !/Cancel/.test(s.areasLabel), s);
-        check('A5 nothing left to save or discard', s.saveDisabled && s.discardDisabled, s);
+        check('A3 Done keeps the drawn area on the map', s.dashed === 1 && s.pending.length === 1 && s.cells === 9, s);
+        check('A4 Done closes the tool and resets the button', s.mode === 'select' && !s.areasActive && s.areasLabel === 'Areas', s);
+        check('A5 the edit waits for Save or Discard, and the message says so', /Save areas/.test(s.saveLabel) && !s.saveDisabled && !s.discardDisabled && s.message === '1 unsaved area edit. Save to apply, or Discard to drop it.', s);
+        await btn(page, 'discard').click();
+        s = await st(page);
+        check('A5b Discard removes it from the map, with nothing left to save or discard', s.dashed === 0 && s.pending.length === 0 && s.cells === 0 && s.saveDisabled && s.discardDisabled, s);
         check('A6 nothing was sent to the sensor', (await sim(page)).calls.length === 0, await sim(page));
         noErrors('A7', page); await page.close();
     },
-    async B() { // Escape
+    async B() { // Escape leaves the tool or the drag, and never drops a finished edit (F2)
         const page = await open();
         await btn(page, 'areas').click();
         await drag(page, [-300, 250], [-150, 400]);
         await page.keyboard.press('Escape');
         let s = await st(page);
-        check('B1 Esc after drawing cancels like the button', s.dashed === 0 && s.mode === 'select', s);
+        check('B1 Esc after drawing leaves the tool like Done and keeps the edit', s.dashed === 1 && s.pending.length === 1 && s.mode === 'select' && !s.areasActive && s.message === '1 unsaved area edit. Save to apply, or Discard to drop it.', s);
         await btn(page, 'areas').click();
-        await drag(page, [-300, 250], [-150, 400], {escapeBeforeUp: true});
+        await drag(page, [100, 500], [250, 650], {escapeBeforeUp: true});
         s = await st(page);
-        check('B2 Esc during a drag drops only that drag', s.dashed === 0 && s.mode === 'areas', s);
+        check('B2 Esc during a drag drops only that drag', s.dashed === 1 && JSON.stringify(s.pending) === '[[-300,-150,250,400]]' && s.mode === 'areas', s);
         await page.keyboard.press('Escape');
         s = await st(page);
-        check('B3 a second Esc closes the area tool', s.mode === 'select' && !s.areasActive, s);
+        check('B3 a second Esc closes the area tool and keeps the edit', s.mode === 'select' && !s.areasActive && s.pending.length === 1, s);
         noErrors('B4', page); await page.close();
     },
     async C() { // click to remove one area, then save exactly the rest
@@ -343,10 +348,12 @@ const scenarios = {
         await btn(page, 'save').click(); await waitIdle(page, 30000);
         let s = await st(page);
         check('K1 an unconfirmed area is reported, kept, and not called saved', /not confirmed/i.test(s.message) && s.pending.length === 1 && !s.saveDisabled && !/^Saved/.test(s.message), s);
+        check('K1b and the card stays in Areas with its dashed shape (F19)', s.mode === 'areas' && s.areasActive && s.areasLabel === 'Done' && s.dashed === 1, s);
         await page.evaluate(() => { window.__sim.fail = false; });
         await btn(page, 'save').click(); await waitIdle(page, 30000);
         s = await st(page);
         check('K2 Save again succeeds', s.pending.length === 0 && /^Saved/.test(s.message), s);
+        check('K2b and only then the area tool closes', s.mode === 'select' && !s.areasActive, s);
         noErrors('K3', page); await page.close();
     },
     async L() { // converter without any area controls
@@ -365,6 +372,127 @@ const scenarios = {
         s = await st(page);
         check('M2 Save offers to save the area', /Save areas/.test(s.saveLabel) && !s.saveDisabled, s);
         noErrors('M3', page); await page.close();
+    },
+    async AR() { // review 12-24 F2: a zone row or a double-click on Areas leaves the tool, keeps the edits, and says so
+        const page = await open();
+        await btn(page, 'areas').click(); await drag(page, [-300, 250], [-150, 400]);
+        await typeBtn(page, 'entry_exit').click(); // the message is now the doorway help, which only fits inside Areas
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        let s = await st(page);
+        check('AR1 a zone row leaves Areas, picks the zone and keeps the edit', s.mode === 'select' && s.selected === 1 && !s.areasActive && s.dashed === 1 && s.pending.length === 1, s);
+        check('AR2 the message says the edit waits for Save or Discard, not to click a dashed shape', s.message === '1 unsaved area edit. Save to apply, or Discard to drop it.', s);
+        await btn(page, 'areas').dblclick();
+        s = await st(page);
+        check('AR3 a double-click on Areas opens and closes it without dropping anything', s.mode === 'select' && s.pending.length === 1 && s.dashed === 1 && s.message === '1 unsaved area edit. Save to apply, or Discard to drop it.', s);
+        const bar = await page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {state: r.querySelector('#savebar').dataset.state, head: r.querySelector('#savebar-head').textContent}; });
+        check('AR4 the save bar keeps the count, Save and Discard in view', bar.state === 'changes' && bar.head === '1 unsaved change' && !s.saveDisabled && !s.discardDisabled, bar);
+        check('AR5 nothing was sent', (await sim(page)).calls.length === 0, await sim(page));
+        noErrors('AR6', page); await page.close();
+    },
+    async AF() { // review 12-24 F19: a save Home Assistant refuses stays in Areas, so a dashed shape can still be clicked away
+        const page = await open('?latency=100');
+        // Home Assistant refuses every area write while window.__refuse is set.
+        await page.evaluate(() => {
+            const c = document.querySelector('fp400-zone-card'), own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(c), 'hass');
+            Object.defineProperty(c, 'hass', {configurable: true, get() { return own.get.call(this); }, set(value) {
+                const call = value.callService;
+                own.set.call(this, {...value, callService: async (domain, service, data) => { if (window.__refuse && /_zone_(add|remove)$/.test(data.entity_id)) throw new Error('Home Assistant refused the write.'); return call(domain, service, data); }});
+            }});
+            window.__refuse = true; c.hass = c._hass;
+        });
+        await btn(page, 'areas').click();
+        await drag(page, [-350, 100], [-250, 200]); await drag(page, [200, 500], [300, 650]);
+        await btn(page, 'save').click(); await waitIdle(page);
+        let s = await st(page);
+        check('AF1 the refused save is reported and both edits are kept', /refused/.test(s.message) && s.pending.length === 2 && !s.saveDisabled, s);
+        check('AF2 the card stays in Areas with its dashed shapes', s.mode === 'areas' && s.areasActive && s.areasLabel === 'Done' && s.dashed === 2, s);
+        await clickAt(page, -300, 150);
+        s = await st(page);
+        check('AF3 a dashed shape can still be clicked to undo it', s.pending.length === 1 && JSON.stringify(s.pending[0]) === '[200,300,500,650]' && s.mode === 'areas', s);
+        await page.evaluate(() => { window.__refuse = false; });
+        await btn(page, 'save').click(); await waitIdle(page);
+        s = await st(page); const x = await sim(page);
+        check('AF4 once everything is saved the tool closes', s.mode === 'select' && !s.areasActive && s.pending.length === 0 && /^Saved/.test(s.message), s);
+        check('AF5 the sensor got exactly the edit that was left', sameBits(maskSet(x.mask), bitsOf([[200, 300, 500, 650]])) && x.calls.length === 1, x);
+        noErrors('AF6', page); await page.close();
+    },
+    async SP() { // review 12-24 F7: a setting saved while a zone edit waits never makes the bar look all saved
+        const page = await open('?latency=100');
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        const name = page.locator('fp400-zone-card input[data-field="name"]'); await name.fill('Office'); await name.press('Enter');
+        await btn(page, 'settings').first().click();
+        await setting(page, 'presence_sensitivity').selectOption('high');
+        await waitMessage(page, /Saved: Sensitivity/);
+        const bar = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, q = s => r.querySelector(s), color = el => getComputedStyle(el).color;
+            return {state: q('#savebar').dataset.state, head: q('#savebar-head').textContent, message: q('#message').textContent, color: color(q('#message')), muted: color(q('#settings .settings-head .small-note')), save: q('[data-action="save"]').disabled}; });
+        let b = await bar();
+        check('SP1 the bar stays in its unsaved look with the count and Save', b.state === 'changes' && b.head === '1 unsaved change' && b.message === 'Saved: Sensitivity.' && !b.save, b);
+        check('SP2 and "Saved" is not shown in the success colour while the zone edit waits', b.color === b.muted, b);
+        await btn(page, 'discard').click();
+        await setting(page, 'presence_sensitivity').selectOption('low');
+        await waitMessage(page, /Saved: Sensitivity/);
+        b = await bar();
+        check('SP3 with nothing unsaved the same message is a success note as before', b.state === 'toast' && b.color !== b.muted, b);
+        noErrors('SP4', page); await page.close();
+    },
+    async ML() { // review 12-24 F21: settings that move the whole map wait while edits are unsaved, with a note that says why
+        const page = await open('?latency=100');
+        const keys = ['installation_mode', 'side_installation', 'map_rotation', 'installation_height', 'presence_sensitivity'];
+        const locked = async () => JSON.stringify(await Promise.all(keys.map(k => setting(page, k).isDisabled())));
+        const note = page.locator('fp400-zone-card .lock-note'), text = 'Save or discard your changes before you change how the sensor is mounted or turn the map.';
+        await btn(page, 'areas').click(); await drag(page, [-300, 250], [-150, 400]);
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        check('ML1 with an area edit unsaved, Mounted on, Wall position and Turn the map are off; the others work', await locked() === '[true,true,true,false,false]', await locked());
+        check('ML2 a visible note says to save or discard first', await note.count() === 1 && await note.isVisible() && await note.textContent() === text, await note.count());
+        await btn(page, 'discard').click();
+        check('ML3 after Discard they work again and the note is gone', await locked() === '[false,false,false,false,false]' && await note.count() === 0, await locked());
+        await setting(page, 'installation_mode').selectOption('ceiling'); await waitMessage(page, /Saved: Mounted on/);
+        const c = await calls(page);
+        check('ML4 and apply right away, with no question', c.length === 1 && c[0].service === 'select_option' && c[0].entity_id === 'select.installation_mode' && c[0].option === 'ceiling', c);
+        await page.locator('fp400-zone-card #settings [data-action="settings"]').click();
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        const name = page.locator('fp400-zone-card input[data-field="name"]'); await name.fill('Office'); await name.press('Enter');
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        check('ML5 a zone edit holds them too', await locked() === '[true,true,true,false,false]' && await note.isVisible(), await locked());
+        await btn(page, 'save').click(); await waitIdle(page);
+        check('ML6 and once it is saved they work again', await locked() === '[false,false,false,false,false]' && await note.count() === 0, await locked());
+        noErrors('ML7', page); await page.close();
+    },
+    async NP() { // review 12-24 F14: sensor-zone Paint and Erase stay on after a stroke and show which one is on, like area painting
+        const page = await open('?native=1&latency=100'); await nativeMode(page);
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        const tool = t => page.locator(`fp400-zone-card [data-action="native-paint"][data-tool="${t}"]`);
+        const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'), r = c.shadowRoot, on = t => r.querySelector(`[data-action="native-paint"][data-tool="${t}"]`)?.classList.contains('active'), hint = r.querySelector('#map-hint');
+            return {mode: c.mode, paint: on('add'), erase: on('remove'), mask: c.drafts[1].mask_hex, view: {...c.view}, hint: hint.classList.contains('show') ? hint.title : ''}; });
+        const cells = v => maskSet(v.mask).size, start = cells(await look());
+        await tool('add').click();
+        await drag(page, [-100, 200], [-50, 250]);
+        let v = await look();
+        check('NP1 after one stroke Paint is still on and shows it', v.mode === 'native-paint' && v.paint && !v.erase && cells(v) === start + 1 && /^Drag to paint sensor cells/.test(v.hint), v);
+        await drag(page, [150, 300], [200, 350]);
+        let w = await look();
+        check('NP2 a second stroke paints too, instead of moving the map', w.mode === 'native-paint' && cells(w) === start + 2 && JSON.stringify(w.view) === JSON.stringify(v.view), w);
+        await tool('remove').click();
+        await drag(page, [50, 200], [100, 250]);
+        v = await look();
+        check('NP3 picking Erase switches the tool, which also stays on', v.mode === 'native-paint' && v.erase && !v.paint && cells(v) === start + 1 && /^Drag to erase sensor cells/.test(v.hint), v);
+        await tool('remove').click();
+        v = await look();
+        check('NP4 pressing Erase again turns it off', v.mode === 'select' && !v.erase && !v.paint && /^Choose Paint or Erase/.test(v.hint), v);
+        await drag(page, [300, 700], [200, 600]);
+        w = await look();
+        check('NP5 then a drag moves the map and paints nothing', w.mask === v.mask && JSON.stringify(w.view) !== JSON.stringify(v.view), w);
+        await tool('add').click();
+        await drag(page, [-350, 600], [-300, 650]);
+        await page.keyboard.press('Escape');
+        v = await look();
+        check('NP6 Esc turns painting off and keeps the stroke for Save', v.mode === 'select' && !v.paint && cells(v) === start + 2, v);
+        await tool('add').click();
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        v = await look();
+        check('NP7 picking a zone in the list turns it off too', v.mode === 'select' && !v.paint, v);
+        check('NP8 nothing was sent before Save', (await page.evaluate(() => window.__sim.calls.length)) === 0);
+        noErrors('NP9', page); await page.close();
     },
     async O() { // ruler numbers sit on the grid lines, even when the map is letterboxed
         const page = await open();
@@ -1000,7 +1128,7 @@ const scenarios = {
         check('LANG4 and saving says so in Italian', s.message === 'Salvato. Le tue zone sono attive in Home Assistant.', s);
         await btn(page, 'areas').click();
         s = await st(page); v = await look();
-        check('LANG5 areas: buttons, names and help in Italian', s.areasLabel === 'Annulla aree' && /Punto da ignorare/.test(v.areas) && s.message.startsWith('Trascina sulla mappa per dipingere celle «punto da ignorare».'), {s, areas: v.areas});
+        check('LANG5 areas: buttons, names and help in Italian', s.areasLabel === 'Fatto' && /Punto da ignorare/.test(v.areas) && s.message.startsWith('Trascina sulla mappa per dipingere celle «punto da ignorare».'), {s, areas: v.areas});
         await btn(page, 'areas').click();
         await page.locator('fp400-zone-card header [data-action="settings"]').click();
         v = await look();

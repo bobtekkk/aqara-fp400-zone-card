@@ -41,6 +41,9 @@ export const SETTINGS = [
         ['number','map_rotation','Turn the map',{unit:'°',hint:'Sensor in a corner? Try 45 or -45 so the room looks square on the map.'}],
     ]],
 ];
+// Settings that move the whole map. With zone or area edits waiting they would land somewhere else on it, so they wait
+// until those are saved or discarded (F21).
+const MAP_SETTINGS=['installation_mode','side_installation','map_rotation'];
 // What the card names a zone's entities in Home Assistant, e.g. "Desk occupancy". The configuration is named last: its
 // name tells which zone name the others were given (nameEntities).
 const ENTITY_NAMES = [['binary_sensor','occupancy','occupancy','occupancy'],['binary_sensor','available','tracking available'],['sensor','count','people'],['sensor','activity','activity'],['text','config','zone configuration']];
@@ -228,6 +231,7 @@ export function clampBlock(r,y0=0){
 const ICONS={
     plus:'<path d="M12 5v14M5 12h14"/>',
     close:'<path d="M18 6 6 18M6 6l12 12"/>',
+    check:'<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     back:'<path d="M19 12H5M12 19l-7-7 7-7"/>',
     settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
     areas:'<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 12.5 12.5 3.5M3.5 20 20 3.5M11.5 20.5l9-9"/>',
@@ -538,6 +542,7 @@ select option{background:var(--fp-bg);color:var(--ink)}
 .settings-head .small-note{margin:0}
 .set-group{padding:2px 14px;border-radius:14px;background:var(--raised)}
 .group-title{margin:0 0 6px 4px;font-size:13px;font-weight:600;color:var(--muted)}
+.lock-note{margin:0 0 8px 4px}
 .setting{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;min-height:52px;padding:8px 0;font-size:14px;line-height:1.35;border-top:1px solid color-mix(in srgb,var(--ink) 7%,transparent);cursor:pointer}
 .set-group .setting:first-child{border-top:0}
 .setting>span:first-child{grid-column:1}
@@ -569,6 +574,8 @@ select option{background:var(--fp-bg);color:var(--ink)}
 .savebar[data-state=toast] .message,.savebar[data-state=error] .message{font-size:14px;color:var(--ink)}
 .message.error,.savebar[data-state=error] .message.error{color:var(--danger-ink)}
 .message.success,.savebar[data-state=toast] .message.success{color:var(--accent-ink)}
+/* A setting saved while zone or area edits still wait is no 'all saved': the bar keeps its unsaved look (F7). */
+.savebar[data-state=changes] .message.success{color:var(--muted)}
 .message.dup{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .footer-actions{display:flex;gap:8px}
 .savebar:not([data-state=changes]):not([data-state=saving]) .footer-actions{display:none}
@@ -847,7 +854,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const g=this.clickGuard;if(g&&e.detail>1&&Date.now()<g.until&&Math.abs(e.clientX-g.x)<10&&Math.abs(e.clientY-g.y)<10)return;
             // A long settings hint opens on a tap; it is not part of the control above it.
             const hint=e.target.closest('.hint[data-hint]');if(hint){hint.classList.toggle('open');(this.openHints??=new Set())[hint.classList.contains('open')?'add':'delete'](hint.dataset.hint);return;}
-            const b=e.target.closest('[data-action]');if(b&&!b.disabled){if(b.dataset.action==='ignore-target')this.clickGuard={until:Date.now()+700,x:e.clientX,y:e.clientY};this.action(b.dataset.action,b);}const row=e.target.closest('[data-zone]');if(row&&!this.saving){this.selected=Number(row.dataset.zone);this.target=null;this.mode='select';this.render();}});
+            const b=e.target.closest('[data-action]');if(b&&!b.disabled){if(b.dataset.action==='ignore-target')this.clickGuard={until:Date.now()+700,x:e.clientX,y:e.clientY};this.action(b.dataset.action,b);}const row=e.target.closest('[data-zone]');if(row&&!this.saving){this.closeAreas();this.selected=Number(row.dataset.zone);this.target=null;this.mode='select';this.render();}});
         this.shadowRoot.addEventListener('keydown',e=>this.keyDown(e));
         this.build();
     }
@@ -966,10 +973,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(action==='save'){this.save();return;}
         if(action==='forget-target'){this.forgetTarget(this.target);return;}
         if(action==='discard'){for(const id of this.dirty)this.drafts[id]=clone(this.saved[id]);this.dirty.clear();this.base={};this.overwriteNative.clear();this.pendingAreas=[];this.pendingClears.clear();this.mode='select';this.notice(tr('Changes discarded.'));}
-        else if(action==='native-paint'){if(!this.nativeEditable(this.selected))return;this.nativeTool=el.dataset.tool;this.mode='native-paint';this.notice(this.nativeTool==='remove'?tr('Drag to erase 0.5 m cells. Save to apply.'):tr('Drag to paint 0.5 m cells. Save to apply.'));}
+        else if(action==='native-paint'){if(!this.nativeEditable(this.selected))return;if(this.mode==='native-paint'&&this.nativeTool===el.dataset.tool){this.mode='select';this.render();return;}this.nativeTool=el.dataset.tool;this.mode='native-paint';this.notice(this.nativeTool==='remove'?tr('Drag to erase 0.5 m cells. Save to apply.'):tr('Drag to paint 0.5 m cells. Save to apply.'));}
         else if(action==='draw'){if(this.mode==='draw'){this.mode='select';this.render();return;}if(!this.zonesKnown){this.notice(tr('Wait for all eight zone controls to connect.'),'error');return;}if(this.freeId()===null){this.notice(tr('All eight zones are in use. Delete a zone to make room.'),'error');return;}this.mode='draw';this.target=null;this.panel='zones';this.notice(tr('Drag across the grid to draw a zone. Nothing changes until you save.'));}
         else if(action==='areas'){
-            if(this.mode==='areas'){this.cancelAreas();return;}
+            if(this.mode==='areas'){this.closeAreas();this.render();return;}
             const ready=Object.keys(AREAS).filter(t=>this.areaReady(t));
             if(!ready.length){this.notice(this.needsNewerGrid()?tr('On the ceiling, areas need the newer converter. Update the FP400 converter in Zigbee2MQTT.'):tr('Area controls are missing. Update the FP400 converter in Zigbee2MQTT.'),'error');return;}
             if(!ready.includes(this.areaType))this.areaType=ready[0];
@@ -986,7 +993,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         // Fit frames the room; pressed again straight away, it shows every ignore spot and doorway too.
         else if(action==='fit'){const all=Boolean(this.fitted&&!this.fitted.all&&['x','y','width','height'].every(key=>this.fitted.view[key]===this.view[key]));this.view=fitView(this.mapPoints(all),this.rotation,this.limits);this.fitted={view:this.view,all};}
         else if(action==='zoom-in'||action==='zoom-out')this.zoomAt(action==='zoom-in'?.8:1.25);
-        else if(action==='delete'&&this.selected){if(this.native&&!this.nativeEditable(this.selected))return;this.mark(this.selected,null);this.notice(this.dirty.has(this.selected)?tr('Zone marked for removal. Save to apply, or Discard to undo.'):tr('New zone removed.'));}
+        else if(action==='delete'&&this.selected){if(this.native&&!this.nativeEditable(this.selected))return;if(this.mode==='native-paint')this.mode='select';this.mark(this.selected,null);this.notice(this.dirty.has(this.selected)?tr('Zone marked for removal. Save to apply, or Discard to undo.'):tr('New zone removed.'));}
         this.render();
     }
     // Everything worth showing, in map coordinates. Outside-room cells are not part of the room, so they don't widen the view.
@@ -1012,10 +1019,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const area=tr(AREAS[this.areaType].name);
         return `${this.areaTool==='remove'?tr('Drag on the map to erase {area} cells.',{area}):tr('Drag on the map to paint {area} cells.',{area})}${this.gridY0?` ${tr('On the ceiling, areas reach 5 m in front of and behind the sensor, and 4 m to each side.')}`:''} ${tr('Click a dashed shape to undo it. Nothing changes until you save.')}`;
     }
-    cancelAreas(){
-        const n=this.pendingAreas.length+this.pendingClears.size;this.pendingAreas=[];this.pendingClears.clear();this.mode='select';
-        this.notice(n?trn(n,'{n} unsaved area edit removed.','{n} unsaved area edits removed.'):tr('Areas closed.'));this.render();
-    }
+    // Painted shapes and cleared types wait for Save; only Discard drops them (F2).
+    areaEditsNote(){const n=this.pendingAreas.length+this.pendingClears.size;return n?trn(n,'{n} unsaved area edit. Save to apply, or Discard to drop it.','{n} unsaved area edits. Save to apply, or Discard to drop them.'):'';}
+    // Every way out of the area tool (Done, Esc, a zone row) keeps the edits.
+    closeAreas(){if(this.mode!=='areas')return;this.mode='select';this.notice(this.areaEditsNote()||tr('Areas closed.'));}
     // Converter 0.6.3 and older put a ceiling sensor's area cells 5 m off (#19), and 0.6.4 added no entity to tell them
     // apart: people_only (0.7) is the first. Painting areas with an older one would mark cells 5 m from the drawing. A
     // people_only entity turned off in Home Assistant looks the same, and gets the same answer.
@@ -1132,12 +1139,11 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             if(!cancel&&d.rect)this.pendingAreas.push({type:this.areaType,op:this.areaTool,rect:d.rect,...(this.rotation?{rotation:this.rotation}:{})});
             else if(!cancel&&!d.moved&&d.hit!==null)this.pendingAreas.splice(d.hit,1);
             else {this.render();return;}
-            const n=this.pendingAreas.length;
-            this.notice(n?trn(n,'{n} unsaved area edit. Save to apply, or Cancel areas to drop it.','{n} unsaved area edits. Save to apply, or Cancel areas to drop them.'):tr('No unsaved area edits.'));
+            this.notice(this.areaEditsNote()||tr('No unsaved area edits.'));
             this.render();return;
         }
         if(cancel)this.mark(d.id,d.original);
-        if(d.kind==='native-paint'){if(d.empty&&!cancel)this.notice(tr('Use Delete zone to remove all its cells.'));if(!this.drafts[d.id]||this.drafts[d.id]==='unmanaged')this.selected=d.prevSelected;this.mode='select';this.render();return;}
+        if(d.kind==='native-paint'){if(d.empty&&!cancel)this.notice(tr('Use Delete zone to remove all its cells.'));if(!this.drafts[d.id]||this.drafts[d.id]==='unmanaged')this.selected=d.prevSelected;if(this.mode!=='native-paint')this.mode='select';this.render();return;} // Paint and Erase stay on, as in Areas (F14)
         if(d.kind==='draw'&&!this.drafts[d.id]){this.selected=d.prevSelected;this.render();return;}
         this.mode='select';this.render();
     }
@@ -1167,7 +1173,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             }
             // An open map key or ⋯ menu closes first.
             if(this.legendOpen||this.moreOpen){this.legendOpen=false;this.moreOpen=false;this.renderButtons();return;}
-            if(this.mode==='areas'){this.cancelAreas();return;}
+            if(this.mode==='areas'){this.closeAreas();this.render();return;}
             this.mode='select';this.target=null;this.render();return;
         }
         if(event.target!==this.svg)return;
@@ -1441,7 +1447,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     }
     renderSettings(){
         if(!this.mounted||this.panel!=='settings')return;
-        const groups=SETTINGS.map(([title,items])=>{const rows=items.map(item=>this.settingRow(...item)).join('');return rows?`<div class="set-block"><h3 class="group-title"><span class="cap">${tr(title).toLocaleUpperCase(language)}</span></h3><div class="set-group">${rows}</div></div>`:'';}).join('');
+        const groups=SETTINGS.map(([title,items])=>{const rows=items.map(item=>this.settingRow(...item)).join(''),locked=items.some(([domain,key])=>this.mapLocked(key)&&this._hass?.states?.[this.entity(domain,key)]);return rows?`<div class="set-block"><h3 class="group-title"><span class="cap">${tr(title).toLocaleUpperCase(language)}</span></h3>${locked?`<p class="small-note lock-note">${tr('Save or discard your changes before you change how the sensor is mounted or turn the map.')}</p>`:''}<div class="set-group">${rows}</div></div>`:'';}).join('');
         const learned=Date.parse(this.trackingValue('learning_result_time')),room=[];
         if(this.available('button','spatial_learning'))room.push(`<button class="btn ${this.learnArmed?'primary':'tonal'} wide" data-action="learn">${icon('learn')}<span>${this.learnArmed?tr('Room empty? Press again to start'):tr('Learn the empty room')}</span></button><p class="small-note">${tr('Teaches the sensor what your empty room looks like.')} ${Number.isFinite(learned)?tr('Last done {time}.',{time:new Date(learned).toLocaleString()}):''}</p>`);
         if(this.available('button','refresh_configuration'))room.push(`<button class="btn wide" data-action="refresh">${icon('refresh')}<span>${tr('Read settings from the sensor')}</span></button><p class="small-note">${tr('Use this when the settings or areas here do not match the sensor, for example after a change in the Aqara app.')}</p>`);
@@ -1454,7 +1460,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         // The hint sits outside the label, so tapping it never changes the setting (it applies at once). A long one shows
         // two lines and opens on a tap.
         const hintId=`${this.uid}-hint-${key}`,open=this.openHints?.has(key);
-        const attrs=`data-setting="${id}" aria-label="${label}"${hint?` aria-describedby="${hintId}"`:''} ${s.state==='unavailable'||this.busy[id]?'disabled':''}`,tip=hint?` title="${hint}"`:'';
+        const attrs=`data-setting="${id}" aria-label="${label}"${hint?` aria-describedby="${hintId}"`:''} ${s.state==='unavailable'||this.busy[id]||this.mapLocked(key)?'disabled':''}`,tip=hint?` title="${hint}"`:'';
         const note=hint?`<p class="hint${hint.length>110?' long':''}${open?' open':''}" id="${hintId}" data-hint="${key}">${hint}</p>`:'';
         if(domain==='switch')return `<label class="setting toggle"${tip}><span>${label}</span><input type="checkbox" role="switch" ${attrs} ${s.state==='on'?'checked':''}></label>${note}`;
         if(domain==='select'){
@@ -1464,10 +1470,12 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const value=Number(s.state),a=s.attributes??{},{unit,scale=1,min=a.min??0}=extra;
         return `<label class="setting"${tip}><span>${label}<span class="sr"> · ${unit}</span></span><span class="input-wrap"><input type="number" ${attrs} min="${min/scale}" max="${(a.max??65535)/scale}" step="1" value="${s.state!==''&&Number.isFinite(value)?value/scale:''}"><i class="suffix">${unit}</i></span></label>${note}`;
     }
+    mapLocked(key){return MAP_SETTINGS.includes(key)&&this.pendingCount()>0;}
     // Settings apply at once and count as done only when the sensor's reported state matches.
     async applySetting(input,descriptor){
         const id=input.dataset.setting;if(!id||this.busy[id])return;
         const domain=id.split('.')[0],item=descriptor??SETTINGS.flatMap(([,items])=>items).find(([d,k])=>d===domain&&this.entity(d,k)===id);if(!item)return;
+        if(this.mapLocked(item[1])){this.notice(tr('Save or discard your changes before you change how the sensor is mounted or turn the map.'),'error');this.shadowRoot.querySelector('#settings')._html=null;this.renderSettings();return;}
         const nativeId=Number(input.dataset.nativeTimeout);if(nativeId&&(!this.nativeTimeoutReady(nativeId)||id!==this.entity('number',`zone_${nativeId}_absence_timeout`)))return;
         const [, ,english,extra]=item,label=tr(english),a=this._hass.states[id]?.attributes??{},data={entity_id:id};let service,expected;
         try{
@@ -1566,7 +1574,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         areasBtn.classList.toggle('active',this.mode==='areas');
         // Areas a ceiling sensor can't paint yet keep the button, so a click says why.
         areasBtn.disabled=this.saving||(this.mode!=='areas'&&!Object.keys(AREAS).some(t=>this.areaReady(t)||(this.needsNewerGrid()&&this.available('text',`${t}_zone_add`))));
-        setHtml(areasBtn,this.mode==='areas'?`${icon('close')}<span>${tr('Cancel areas')}</span>`:`${icon('areas')}<span>${tr('Areas')}</span>`);
+        setHtml(areasBtn,this.mode==='areas'?`${icon('check')}<span>${tr('Done')}</span>`:`${icon('areas')}<span>${tr('Areas')}</span>`);
         const empty=root.querySelector('#map-empty');
         empty.hidden=!(this.mode==='select'&&this.target===null&&!drawBtn.disabled&&this.zonesKnown&&!Object.values(this.drafts).some(Boolean));
         const legend=root.querySelector('#legend'),legendBtn=root.querySelector('[data-action="legend"]');
@@ -1713,7 +1721,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const done=completed.length+areasDone;
             this.notice(`${done?`${tr('{n} saved.',{n:done})} `:''}${error.message ?? tr('Could not save. Your edits are kept.')}${dropped?` ${droppedNote}`:''}`,'error');
         }
-        finally{this.saving=false;this.mode='select';this.render();}
+        // A failed or unconfirmed area save stays in Areas, so its dashed shapes can still be clicked away (F19).
+        finally{this.saving=false;if(this.mode!=='areas'||!this.pendingCount())this.mode='select';this.render();}
     }
 }
 // Translations (#31), one line each: 'English':'translation'. A line that is missing shows in English. Keep the {name}
@@ -1734,7 +1743,6 @@ export const TRANSLATIONS={
         'Draw zone':'Disegna zona',
         'Cancel draw':'Annulla disegno',
         'Areas':'Aree',
-        'Cancel areas':'Annulla aree',
         'Snap':'Aggancio',
         'Grid snap':'Aggancio alla griglia',
         '0.5 m grid':'Griglia 0,5 m',
@@ -1867,11 +1875,9 @@ export const TRANSLATIONS={
         'Drag on the map to erase {area} cells.':'Trascina sulla mappa per cancellare celle «{area}».',
         'On the ceiling, areas reach 5 m in front of and behind the sensor, and 4 m to each side.':'Sul soffitto le aree arrivano a 5 m davanti e dietro al sensore, e a 4 m per lato.',
         'Click a dashed shape to undo it. Nothing changes until you save.':'Clicca una forma tratteggiata per annullarla. Non cambia nulla finché non salvi.',
-        '{n} unsaved area edit removed.':'{n} modifica alle aree non salvata rimossa.',
-        '{n} unsaved area edits removed.':'{n} modifiche alle aree non salvate rimosse.',
         'Areas closed.':'Aree chiuse.',
-        '{n} unsaved area edit. Save to apply, or Cancel areas to drop it.':'{n} modifica alle aree non salvata. Salva per applicarla, o Annulla aree per toglierla.',
-        '{n} unsaved area edits. Save to apply, or Cancel areas to drop them.':'{n} modifiche alle aree non salvate. Salva per applicarle, o Annulla aree per toglierle.',
+        '{n} unsaved area edit. Save to apply, or Discard to drop it.':'{n} modifica alle aree non salvata. Salva per applicarla, o Scarta per toglierla.',
+        '{n} unsaved area edits. Save to apply, or Discard to drop them.':'{n} modifiche alle aree non salvate. Salva per applicarle, o Scarta per toglierle.',
         'No unsaved area edits.':'Nessuna modifica alle aree da salvare.',
         'Use Delete zone to remove all its cells.':'Usa Elimina zona per togliere tutte le sue celle.',
         'Enter a valid number.':'Inserisci un numero valido.',
@@ -1960,6 +1966,7 @@ export const TRANSLATIONS={
         'No settings found. Update the FP400 converter in Zigbee2MQTT.':"Nessuna impostazione trovata. Aggiorna il converter dell'FP400 in Zigbee2MQTT.",
         'ROOM':'STANZA',
         'Changes apply right away.':'Le modifiche si applicano subito.',
+        'Save or discard your changes before you change how the sensor is mounted or turn the map.':'Salva o scarta le modifiche prima di cambiare come è montato il sensore o di ruotare la mappa.',
         '{label}: enter a number from {min} to {max}.':'{label}: inserisci un numero da {min} a {max}.',
         'Saving {label}…':'Salvataggio di {label}…',
         'The sensor did not confirm {label}. Check it again in a moment.':'Il sensore non ha confermato {label}. Ricontrolla tra un momento.',
