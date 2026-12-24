@@ -224,16 +224,404 @@ export function clampBlock(r,y0=0){
     const c={x_min:Math.max(-400,r.x_min),x_max:Math.min(400,r.x_max),y_min:Math.max(y0,r.y_min),y_max:Math.min(y0+1000,r.y_max)};
     return c.x_max-c.x_min>=50&&c.y_max-c.y_min>=50?c:null;
 }
-const areaPattern=(uid,type,color)=>type==='edge'
-    ?`<pattern id="${uid}-edge" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="14" height="14" fill="#091117" fill-opacity=".82"/><line x1="0" y1="0" x2="0" y2="14" stroke="${color}" stroke-opacity=".5" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern>`
-    :`<pattern id="${uid}-${type}" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(${type==='interference'?45:-45})"><line x1="0" y1="0" x2="0" y2="10" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/></pattern>`;
+// Small line icons (24-unit grid, drawn with the text colour), so every button lines up the same way in any font.
+const ICONS={
+    plus:'<path d="M12 5v14M5 12h14"/>',
+    close:'<path d="M18 6 6 18M6 6l12 12"/>',
+    back:'<path d="M19 12H5M12 19l-7-7 7-7"/>',
+    settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
+    areas:'<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 12.5 12.5 3.5M3.5 20 20 3.5M11.5 20.5l9-9"/>',
+    zoomIn:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 8v6M8 11h6"/>',
+    zoomOut:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6"/>',
+    fit:'<path d="M8 3.5H5.5a2 2 0 0 0-2 2V8M20.5 8V5.5a2 2 0 0 0-2-2H16M3.5 16v2.5a2 2 0 0 0 2 2H8M16 20.5h2.5a2 2 0 0 0 2-2V16"/><rect x="8" y="8" width="8" height="8" rx="1.5"/>',
+    help:'<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6M12 17h.01"/>',
+    more:'<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
+    trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4.5h6V7"/>',
+    brush:'<path d="M12 20h8M16.5 3.6a2.1 2.1 0 0 1 3 3L7.5 18.6 3.5 19.5l.9-4Z"/>',
+    eraser:'<path d="m7 20-3.3-3.3a2.3 2.3 0 0 1 0-3.3L13.4 3.7a2.3 2.3 0 0 1 3.3 0l3.6 3.6a2.3 2.3 0 0 1 0 3.3L11 20M20 20H7M8.5 8.6l6.9 6.9"/>',
+    person:'<circle cx="12" cy="7.5" r="3.8"/><path d="M4.5 20.5v-.8a6 6 0 0 1 6-6h3a6 6 0 0 1 6 6v.8"/>',
+    ban:'<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
+    forget:'<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>',
+    bed:'<path d="M3 5v14M3 10h14a4 4 0 0 1 4 4v5M3 16h18M7 10v6"/>',
+    refresh:'<path d="M20.5 12a8.5 8.5 0 0 1-14.6 5.9L3.5 15.5M3.5 12A8.5 8.5 0 0 1 18.1 6.1l2.4 2.4M20.5 3.5v5h-5M3.5 20.5v-5h5"/>',
+    learn:'<circle cx="12" cy="12" r="4"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
+    chevron:'<path d="m6 9 6 6 6-6"/>',
+    swap:'<path d="M7.5 4 4 7.5 7.5 11M4 7.5h13M16.5 13l3.5 3.5-3.5 3.5M20 16.5H7"/>',
+    spinner:'<path d="M20.5 12a8.5 8.5 0 1 1-5.8-8.1"/>',
+};
+// The same icon drawn by CSS, for places before the map in the card: the map must stay the card's first <svg>.
+const maskIcon=(name,size=18)=>`<span class="ic-mask" aria-hidden="true" style="width:${size}px;height:${size}px;--icon:url('data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`).replace(/'/g,'%27')}')"></span>`;
+const icon=(name,size=18)=>`<svg class="ic ic-${name}" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`;
+// A set of 0.5 m cells as one shape: the squares in one path (no seams between neighbours), and the line around them.
+const cellsPath=(bits,y0=0)=>[...bits].map(bit=>{const c=cellOf(bit,y0);return `M${c.x_min} ${-c.y_max}h50v50h-50z`;}).join('');
+function outlinePath(bits,y0=0){
+    let d='';
+    for(const bit of bits){
+        const row=bit>>4,col=bit&15,c=cellOf(bit,y0);
+        if(col===0||!bits.has(bit-1))d+=`M${c.x_max} ${-c.y_min}V${-c.y_max}`; // column col-1 is the one to the right
+        if(col===15||!bits.has(bit+1))d+=`M${c.x_min} ${-c.y_min}V${-c.y_max}`;
+        if(row===19||!bits.has(bit+16))d+=`M${c.x_min} ${-c.y_max}H${c.x_max}`;
+        if(row===0||!bits.has(bit-16))d+=`M${c.x_min} ${-c.y_min}H${c.x_max}`;
+    }
+    return d;
+}
+// Colours come from the Home Assistant theme; the card's own calm dark palette is the fallback. ha-card gets the class
+// light on a light theme (applyTheme), which only darkens what would be too pale on white.
 const STYLE=`
-:host{display:block;height:100%;--ink:#eef5f6;--muted:#93a8b5;--line:#2b3d49;--accent:#67e4b8;font-family:Inter,system-ui,-apple-system,sans-serif;color:var(--ink)}
-*{box-sizing:border-box}button,input,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.4;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}ha-card{display:flex;flex-direction:column;background:#101b24;border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 12px 45px #0002;margin:8px auto;max-width:1440px;height:calc(100dvh - 80px);color:var(--ink)}
-header{padding:16px 24px 14px;display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--line);flex-shrink:0}.eyebrow{font-size:10px;font-weight:750;letter-spacing:2px;color:var(--accent);margin-bottom:5px}h1{margin:0;font-size:22px;font-weight:650;letter-spacing:-.6px}.subtitle{font-size:12px;color:var(--muted);margin-top:5px}.header-actions{display:flex;gap:8px;align-items:center}.live{display:flex;align-items:center;gap:8px;font-size:12px;white-space:nowrap;border:1px solid var(--line);border-radius:30px;padding:8px 12px}.live i{width:7px;height:7px;background:#83929c;border-radius:50%}.live.fresh i{background:var(--accent);box-shadow:0 0 12px #67e4b844}.main{display:grid;grid-template-columns:minmax(0,1fr) 300px;flex:1;min-height:0;overflow:hidden}.canvas-panel{min-width:0;background:#101d27;display:flex;flex-direction:column;overflow:hidden}.toolbar{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;gap:10px;border-bottom:1px solid var(--line);flex-shrink:0}.toolbar-group{display:flex;gap:6px;align-items:center}.btn{color:var(--ink);border:1px solid var(--line);background:#182833;border-radius:9px;padding:8px 12px;font-size:12px;font-weight:600;min-height:36px}.btn:hover:not(:disabled){background:#253b47}.btn.active{border-color:var(--accent);color:var(--accent);background:#173b35}.btn.primary{background:var(--accent);color:#09261b;border:0}.btn.primary:hover:not(:disabled){background:#89f1cd}.btn.icon{min-width:36px;padding:6px;font-size:16px}.btn.danger{color:#ffa5ae}.btn.subtle{background:transparent;border-color:transparent;color:var(--muted)}.map-wrap{flex:1;min-height:240px;position:relative;overflow:hidden;--rw:34px;--rh:22px}.map-canvas{position:absolute;top:0;left:var(--rw);right:0;bottom:var(--rh);overflow:hidden}.ruler-y,.ruler-x,.ruler-corner{position:absolute;pointer-events:none;background:#0d1820;color:#7a8f9c;font-size:9px;font-weight:600;letter-spacing:.3px}.ruler-y{top:0;bottom:var(--rh);left:0;width:var(--rw);border-right:1px solid var(--line)}.ruler-x{bottom:0;left:var(--rw);right:0;height:var(--rh);border-top:1px solid var(--line)}.ruler-corner{bottom:0;left:0;width:var(--rw);height:var(--rh);border-right:1px solid var(--line);border-top:1px solid var(--line)}.tick{position:absolute;white-space:nowrap;font-variant-numeric:tabular-nums}.ruler-y .tick{right:4px;text-align:right;transform:translateY(-50%)}.ruler-y .tick::after{content:"";position:absolute;right:-4px;top:50%;width:5px;height:1px;background:#4b6472}.ruler-y .tick.minor::after{width:3px;background:#3a5260}.ruler-x .tick{top:4px;text-align:center;transform:translateX(-50%);min-width:24px}.ruler-x .tick::before{content:"";position:absolute;top:-4px;left:50%;width:1px;height:4px;background:#4b6472;transform:translateX(-50%)}.ruler-x .tick.minor::before{height:3px;background:#3a5260}.map{width:100%;height:100%;display:block;touch-action:none;user-select:none;outline:none;cursor:grab}.map.draw,.map.areas{cursor:crosshair}.map.panning{cursor:grabbing}.map .zone-shape{cursor:move}.map .handle{cursor:nwse-resize}.map text{pointer-events:none;font-family:inherit}.map .target,.map .area-cell,.map .area-pending,.map .area-preview{pointer-events:none}.map.areas .area-pending{pointer-events:auto;cursor:pointer}.map:not(.draw):not(.areas) .target .hit{pointer-events:auto;cursor:pointer}.map .area-cell.gone{opacity:.22}.legend{display:flex;justify-content:space-between;gap:12px;padding:10px 20px;color:var(--muted);font-size:11px;border-top:1px solid var(--line);flex-shrink:0}.legend span{display:flex;gap:7px;align-items:center}.legend i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#fff}.sidebar{background:#14222c;border-left:1px solid var(--line);padding:18px 18px 18px;display:flex;flex-direction:column;gap:16px;overflow-y:auto;min-height:0}.sidebar.show-settings>section:not(.settings),.sidebar:not(.show-settings)>.settings{display:none}.section-title{display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:750;letter-spacing:1.6px;color:var(--muted);margin:0 0 11px}.section-title span{letter-spacing:0;font-weight:400}.zone-list,.area-types{display:flex;flex-direction:column;gap:7px}.zone-row,.area-type{display:flex;align-items:center;gap:10px;width:100%;padding:12px 11px;text-align:left;color:var(--ink);background:#192b36;border:1px solid transparent;border-radius:10px}.zone-row.selected{border-color:var(--zone-color);background:#21353f}.area-type.selected{border-color:var(--area-color);background:#21353f}.zone-row .swatch,.area-type .swatch{width:9px;height:28px;border-radius:5px;background:var(--zone-color);flex-shrink:0}.area-type .swatch{background:repeating-linear-gradient(45deg,var(--area-color) 0 2px,transparent 2px 5px);border:1px solid var(--area-color)}.zone-row .zone-info{flex:1;min-width:0}.zone-row strong,.area-type strong{font-size:13px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.zone-row small,.area-type small{display:block;color:var(--muted);font-size:10px;margin-top:4px}.zone-row .dot{width:6px;height:6px;border-radius:50%;background:var(--zone-color)}.empty{font-size:12px;color:var(--muted);line-height:1.7;padding:18px 2px}.inspector{border-top:1px solid var(--line);padding-top:18px}.field{display:block;margin-bottom:13px;font-size:11px;color:var(--muted)}.field input,.field select,.setting select,.setting input[type=number]{display:block;width:100%;margin-top:6px;background:#0f1d27;color:var(--ink);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:8px 10px;font-size:13px;outline-offset:1px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}.fields .field{margin:0 0 12px}.inspector .btn{width:100%;margin-top:5px}.segmented{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:12px}.area-panel{margin-top:18px;padding-top:16px;border-top:1px dashed var(--line)}.area-chips{display:flex;flex-wrap:wrap;gap:6px}.area-chip{display:flex;align-items:center;gap:6px;font-size:11px;padding:4px 9px;border-radius:20px;background:#192b36}.area-chip i{width:8px;height:8px;border-radius:2px;background:var(--area-color)}.small-note{font-size:10px;color:var(--muted);line-height:1.6}.settings{display:flex;flex-direction:column}.settings-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.settings-head .section-title{margin:0}.settings .section-title{margin-top:14px}.setting{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:12px;padding:5px 0}.setting select,.setting input[type=number]{width:140px;flex-shrink:0;margin:0;min-height:34px;padding:6px 8px;font-size:12px}.setting.toggle input{appearance:none;-webkit-appearance:none;width:36px;height:20px;margin:0;border-radius:20px;background:#2b3d49;position:relative;cursor:pointer;flex-shrink:0}.setting.toggle input::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#93a8b5;transition:left .15s}.setting.toggle input:checked{background:#1f5a49}.setting.toggle input:checked::after{left:19px;background:var(--accent)}.setting input:disabled,.setting select:disabled{opacity:.45;cursor:not-allowed}.settings .btn{width:100%;margin-top:6px}.settings .settings-head .btn{width:auto;margin:0;min-height:30px;min-width:30px;font-size:13px}.footer{display:flex;gap:15px;align-items:center;justify-content:space-between;padding:12px 20px;border-top:1px solid var(--line);background:#14232c;flex-shrink:0}.footer-actions{display:flex;gap:8px}.message{font-size:12px;color:var(--muted);line-height:1.5}.message.error{color:#ffa5ae}.message.success{color:var(--accent)}.shortcut{color:#718997;font-size:10px}.snap-select{background:#142630;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:11px;min-height:38px}.count-pill{font-size:10px;padding:3px 7px;border-radius:20px;background:#233945;color:var(--muted)}
-.tracking-help:not([hidden]){padding:10px 20px;background:#3a2631;color:#ffc2ce;font-size:12px;line-height:1.5;border-bottom:1px solid #67404b;overflow-wrap:anywhere}
-@media(max-width:760px){:host{height:auto}ha-card{height:auto;display:block;margin:0;border-radius:16px}header{padding:16px}h1{font-size:20px}.subtitle{font-size:10px}.main{grid-template-columns:1fr;display:block;flex:none;overflow:visible}.canvas-panel{display:block;overflow:visible}.sidebar{border-left:0;border-top:1px solid var(--line);padding:16px;display:grid;grid-template-columns:1fr 1fr;gap:16px;overflow:visible}.sidebar.show-settings{grid-template-columns:1fr}.inspector{padding-top:0;border-top:0}.map-wrap{flex:none;height:52vh;min-height:340px;max-height:520px}.toolbar{padding:10px;flex-wrap:wrap}.toolbar .btn{padding:8px 10px}.legend{padding:12px;font-size:10px}.footer{padding:12px 16px;align-items:flex-start;flex-direction:column}.footer-actions{align-self:flex-end}.live{padding:7px 9px;font-size:10px}.shortcut,.legend .shortcut{display:none}}
-@media(max-width:420px){.sidebar{grid-template-columns:1fr}.zone-list{display:grid;grid-template-columns:1fr 1fr}.inspector{border-top:1px solid var(--line);padding-top:16px}.map-wrap{min-height:320px}.toolbar-group{gap:4px}.btn{font-size:11px}.subtitle{max-width:225px;line-height:1.5}.live{max-width:116px;white-space:normal}.header-actions .label{display:none}}
+:host{display:block;height:100%;
+  --fp-bg:var(--ha-card-background,var(--card-background-color,#101b24));
+  --ink:var(--primary-text-color,#eef5f6);
+  --muted:var(--secondary-text-color,#93a8b5);
+  --line:var(--divider-color,#22323d);
+  font-family:var(--ha-font-family-body,Roboto,system-ui,-apple-system,"Segoe UI",sans-serif);color:var(--ink);-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ic{display:block;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ic-more circle{fill:currentColor;stroke:none}
+.ic-mask{display:block;flex-shrink:0;background:currentColor;-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
+.ic-spinner{animation:fp-spin .8s linear infinite}
+ha-card{display:flex;flex-direction:column;margin:8px auto;max-width:1440px;height:calc(100dvh - 80px);overflow:hidden;
+  background:var(--fp-bg);color:var(--ink);font-size:14px;line-height:1.4;
+  border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--line));border-radius:var(--ha-card-border-radius,12px);box-shadow:var(--ha-card-box-shadow,none);
+  --accent:#67e4b8;--accent-ink:#67e4b8;--on-accent:#06281c;
+  --danger:var(--error-color,#ff8a95);--danger-ink:var(--danger);--warn:var(--warning-color,#ffb74d);--warn-ink:var(--warn);
+  --raised:color-mix(in srgb,var(--ink) 5%,var(--fp-bg));
+  --inset:color-mix(in srgb,var(--ink) 8%,var(--fp-bg));
+  --hover:color-mix(in srgb,var(--ink) 13%,var(--fp-bg));
+  --switch-off:color-mix(in srgb,var(--ink) 24%,var(--fp-bg));
+  --map-bg:color-mix(in srgb,#000 22%,var(--fp-bg));
+  --grid-minor:color-mix(in srgb,var(--ink) 5%,var(--map-bg));
+  --grid-major:color-mix(in srgb,var(--ink) 10%,var(--map-bg));
+  --range-line:color-mix(in srgb,var(--ink) 22%,var(--map-bg));
+  --glass:color-mix(in srgb,var(--fp-bg) 84%,transparent);
+  --float:0 2px 10px rgba(0,0,0,.28);
+  --veil:rgba(0,0,0,.4)}
+ha-card.light{--accent-ink:#0b7a5c;--map-bg:color-mix(in srgb,var(--ink) 4%,var(--fp-bg));--veil:rgba(30,40,50,.11);--float:0 2px 10px rgba(0,0,0,.12);--warn-ink:#8a5300;--danger-ink:var(--error-color,#c62828)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px;padding:10px 12px 10px 20px;flex-shrink:0}
+h1{margin:0;font-size:20px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.header-actions{display:flex;align-items:center;gap:6px;min-width:0}
+.live{display:inline-flex;align-items:center;gap:8px;height:32px;max-width:300px;padding:0 13px;border-radius:16px;background:var(--inset);color:var(--muted);font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden}
+.live span{overflow:hidden;text-overflow:ellipsis}
+.live i{width:8px;height:8px;border-radius:50%;background:currentColor;flex-shrink:0}
+.live.fresh{background:color-mix(in srgb,var(--accent) 15%,var(--fp-bg));color:var(--accent-ink)}
+.live.fresh i{background:var(--accent);animation:fp-pulse 2.4s ease-out infinite}
+.live.problem{background:color-mix(in srgb,var(--warn) 15%,var(--fp-bg));color:var(--warn-ink)}
+.icon-btn{display:inline-grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--ink)}
+.icon-btn:hover:not(:disabled){background:var(--hover)}
+.icon-btn.active{background:color-mix(in srgb,var(--accent) 18%,var(--fp-bg));color:var(--accent-ink)}
+.icon-btn:disabled{opacity:.38}
+.tracking-help:not([hidden]){margin:0 12px 10px;padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--warn) 14%,var(--fp-bg));color:var(--warn-ink);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.main{display:grid;grid-template-columns:minmax(0,1fr) var(--side,300px);grid-template-rows:minmax(0,1fr) auto;column-gap:14px;flex:1;min-height:0;padding:0 12px 12px}
+ha-card.settings-open{--side:380px}
+.canvas-panel{grid-column:1;grid-row:1/span 2;min-width:0;min-height:0;display:flex;flex-direction:column;border-radius:14px;overflow:hidden;background:var(--map-bg)}
+.map-wrap{flex:1;min-height:240px;position:relative;overflow:hidden}
+.map-canvas{position:absolute;inset:0;overflow:hidden}
+.map{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;cursor:grab}
+.map:focus-visible:not(.by-pointer){outline:2px solid color-mix(in srgb,var(--accent-ink) 55%,transparent);outline-offset:-2px}
+.map.draw,.map.areas{cursor:crosshair}
+.map.panning{cursor:grabbing}
+.map .zone-shape,.map .zone-label{cursor:move}
+.map .native .cell{cursor:pointer}
+.map [data-handle=nw],.map [data-handle=se]{cursor:nwse-resize}
+.map [data-handle=ne],.map [data-handle=sw]{cursor:nesw-resize}
+.map [data-handle=n],.map [data-handle=s]{cursor:ns-resize}
+.map [data-handle=e],.map [data-handle=w]{cursor:ew-resize}
+.map text{pointer-events:none;font-family:inherit}
+.map .target,.map .area-cell,.map .area-fill,.map .area-outline,.map .area-pending,.map .area-preview,.map .native-label,.map .cell-fill,.map .cell-outline{pointer-events:none}
+.map.areas .area-pending{pointer-events:auto;cursor:pointer}
+.map:not(.draw):not(.areas) .target .hit{pointer-events:auto;cursor:pointer}
+.map-bg{fill:var(--map-bg)}
+.grid-minor{stroke:var(--grid-minor)}
+.grid-major{stroke:var(--grid-major)}
+.range-outline{fill:none;stroke:var(--range-line);stroke-width:1px}
+.cone-a{stop-color:var(--accent);stop-opacity:.075}
+.cone-b{stop-color:var(--accent);stop-opacity:0}
+.area-cell{fill:none}
+.area-fill.edge:not([fill]){fill:var(--veil)}
+.area-fill.entry_exit:not([fill]){fill:#ffd166;fill-opacity:.13}
+.area-fill.gone{opacity:.3}
+.area-outline{fill:none;stroke-width:1px}
+.area-outline.interference{stroke:#ff6b78;stroke-opacity:.5}
+.area-outline.entry_exit{stroke:#ffd166;stroke-opacity:.8;stroke-dasharray:5 4}
+.area-outline.edge{stroke:var(--ink);stroke-opacity:.16}
+ha-card.light .area-outline.entry_exit{stroke:#b07d00;stroke-opacity:.9}
+.map.areas .area-outline{stroke-opacity:.85}
+.veil{fill:var(--veil)}
+.area-pending.remove,.area-preview.remove{stroke:var(--ink)}
+.area-preview.remove{fill:var(--map-bg)}
+.zone{--zs:var(--zc)}
+ha-card.light .zone{--zs:color-mix(in srgb,var(--zc) 60%,#000)}
+.zone-shape{fill:var(--zc);fill-opacity:.12;stroke:var(--zs);stroke-width:1.5px}
+.zone.occ .zone-shape{fill-opacity:.27;stroke-width:2px}
+.zone.sel .zone-shape{fill-opacity:.2;stroke-width:2.5px}
+.zone.sel.occ .zone-shape{fill-opacity:.32}
+.zone.dirty .zone-shape,.zone.dirty .cell-outline{stroke-dasharray:7 5}
+.zone.dim{opacity:.5}
+.zone-glow{fill:none;stroke:var(--zc);stroke-opacity:.22;stroke-width:9px}
+.zone-glow.sel-glow{stroke-opacity:.32;stroke-width:12px}
+.native.sel .cell-fill{fill-opacity:.3}
+.native.sel.occ .cell-fill{fill-opacity:.42}
+.zone .pill{fill:color-mix(in srgb,var(--zc) 22%,var(--map-bg))}
+.zone .pill-text{fill:var(--zs);font-weight:600}
+.zone.occ .pill{fill:var(--zc)}
+.zone.occ .pill-text,.zone.occ .pill-count{fill:#08201a}
+.zone .pill-count{fill:var(--zs);font-weight:700}
+.pill-icon{fill:none;stroke:#08201a;stroke-width:2.6;stroke-linecap:round}
+.zone-meta{fill:var(--ink);font-weight:500;paint-order:stroke;stroke:var(--map-bg);stroke-linejoin:round}
+.handle-hit{fill:transparent}
+.handle-dot{fill:#fff;stroke:var(--zs);stroke-width:2px}
+.native .cell{fill:transparent}
+.native .cell-fill{fill:var(--zc);fill-opacity:.2}
+.native.occ .cell-fill{fill-opacity:.38}
+.native .cell-outline{fill:none;stroke:var(--zs);stroke-width:1.5px}
+.native.sel .cell-outline{stroke-width:3px}
+.sensor-halo{fill:var(--accent);fill-opacity:.12}
+.sensor-wedge{fill:var(--accent);fill-opacity:.45}
+.sensor-body{fill:var(--accent);stroke:var(--map-bg);stroke-width:2px}
+.sensor-name{fill:var(--muted);font-weight:600}
+.target.still .dot{fill:var(--map-bg)}
+.target:not(.still):not(.thing) .dot{filter:drop-shadow(0 0 4px rgba(255,255,255,.45))}
+ha-card.light .target.still:not(.thing) .dot{stroke:var(--ink)}
+ha-card.light .target:not(.still):not(.thing) .dot{filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
+ha-card.light .target.thing .tlabel{fill:#8a5300}
+.tlabel{font-weight:600;paint-order:stroke;stroke:var(--map-bg);stroke-linejoin:round}
+ha-card.light .target:not(.thing) .tlabel{fill:var(--ink)}
+.tlabel .num{display:none}
+.target:hover .tlabel .num,.target.sel .tlabel .num{display:inline}
+.sel-ring,.sel-pulse{fill:none;stroke:var(--accent);stroke-width:2px}
+.sel-pulse{transform-box:fill-box;transform-origin:center;animation:fp-ring 1.8s ease-out infinite}
+.target.lost circle{fill:none;stroke:var(--accent);stroke-width:1.5px;stroke-dasharray:3 3}
+.target.lost text{fill:var(--accent-ink)}
+.ruler-x,.ruler-y{position:absolute;z-index:1;pointer-events:none;color:var(--muted);font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
+.ruler-x{left:0;right:0;bottom:6px;height:18px}
+.ruler-y{top:0;bottom:0;left:6px;width:0}
+.tick{position:absolute;white-space:nowrap;padding:0 5px;line-height:18px;border-radius:9px;background:color-mix(in srgb,var(--map-bg) 70%,transparent)}
+.ruler-x .tick{transform:translateX(-50%)}
+.ruler-y .tick{left:0;transform:translateY(-50%)}
+.map-top{position:absolute;top:12px;left:12px;right:68px;z-index:2;display:flex;flex-direction:column;align-items:flex-start;gap:8px;pointer-events:none;container-type:inline-size}
+.map-tools{display:flex;flex-wrap:nowrap;align-items:center;gap:4px;max-width:100%;padding:4px;border-radius:14px;background:var(--glass);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:var(--float);pointer-events:auto}
+.map-tools.more-open{flex-wrap:wrap}
+.map-hint{display:none;max-width:min(100%,720px);padding:7px 12px;border-radius:10px;background:var(--glass);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:var(--float);font-size:13px;line-height:1.4;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map-hint.show{display:block}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:0 14px;border:0;border-radius:10px;background:var(--inset);color:var(--ink);font-size:14px;font-weight:500;line-height:1.2;white-space:nowrap;text-align:left}
+.btn:hover:not(:disabled){background:var(--hover)}
+.btn:disabled{opacity:.42}
+.btn.active{background:color-mix(in srgb,var(--accent) 22%,var(--fp-bg));color:var(--accent-ink)}
+.btn.tonal{background:color-mix(in srgb,var(--accent) 16%,var(--fp-bg));color:var(--accent-ink)}
+.btn.tonal:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 26%,var(--fp-bg))}
+.btn.primary{background:var(--accent);color:var(--on-accent);font-weight:600}
+.btn.primary:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 82%,#fff)}
+.btn.primary:disabled{background:var(--inset);color:var(--muted);opacity:1}
+.btn.text{background:transparent;padding:0 10px}
+.btn.text:hover:not(:disabled){background:var(--inset)}
+.btn.danger{color:var(--danger-ink)}
+.btn.danger:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 14%,var(--fp-bg))}
+.btn.wide{width:100%;justify-content:flex-start}
+.map-tools .btn:not(.tonal):not(.active){background:transparent}
+.map-tools .btn:not(.tonal):not(.active):hover:not(:disabled){background:var(--inset)}
+.btn.more{display:none;padding:0 10px}
+.map-tools .btn.more[aria-expanded=true]{background:var(--hover)}
+.map-tools .btn.zone-switch{gap:7px;padding:0 12px 0 10px;font-size:13px}
+.map-tools .btn.zone-switch:not(.active){background:var(--inset)}
+.map-tools .btn.zone-switch:not(.active):not(.tonal):hover:not(:disabled){background:var(--hover)}
+.map-tools .btn.zone-switch .ic{color:var(--muted)}
+.map-tools .btn.zone-switch.active .ic{color:currentColor}
+.map-tools .btn.zone-switch.unavailable{color:var(--muted)}
+.snap-wrap{display:none}
+.map-tools.show-snap .snap-wrap{display:inline-flex}
+select{appearance:none;-webkit-appearance:none;height:36px;border:0;border-radius:10px;padding:0 30px 0 12px;background-color:var(--inset);color:var(--ink);font-size:13px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px;background-repeat:no-repeat}
+select:hover:not(:disabled){background-color:var(--hover)}
+select:disabled{opacity:.45;cursor:not-allowed}
+select option{background:var(--fp-bg);color:var(--ink)}
+.map-zoom{position:absolute;right:12px;bottom:12px;z-index:2;display:flex;flex-direction:column;gap:2px;padding:4px;border-radius:14px;background:var(--glass);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:var(--float)}
+.map-zoom .icon-btn{width:38px;height:38px;border-radius:10px}
+.map-zoom .sep{height:1px;margin:3px 6px;background:var(--line)}
+.legend{position:absolute;right:66px;bottom:12px;z-index:3;width:290px;display:flex;flex-direction:column;gap:9px;padding:14px 16px;border-radius:14px;background:var(--fp-bg);box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:13px;line-height:1.45;color:var(--muted)}
+.legend[hidden]{display:none}
+.legend strong{color:var(--ink);font-size:14px;font-weight:600}
+.legend-row{display:flex;align-items:center;gap:10px;color:var(--ink)}
+.legend-row i{width:14px;height:14px;flex-shrink:0;display:inline-block;border-radius:50%}
+.lg-dot{background:#f6fbff;box-shadow:0 0 0 2px #142731}
+.lg-ring{box-shadow:inset 0 0 0 2px var(--ink)}
+.lg-thing{box-shadow:inset 0 0 0 2px #ffb74d}
+.legend-row i.lg-area{border-radius:3px;background:repeating-linear-gradient(45deg,var(--area-color) 0 1.5px,transparent 1.5px 4px);box-shadow:inset 0 0 0 1px var(--area-color)}
+.legend p{margin:0}
+.map-empty{position:absolute;inset:0;z-index:1;display:grid;grid-template-rows:2fr auto 3fr;justify-items:center;pointer-events:none}
+.map-empty .btn{grid-row:2}
+.map-empty[hidden]{display:none}
+.map-empty .btn{pointer-events:auto;min-height:52px;padding:0 24px;border-radius:26px;font-size:16px;box-shadow:0 8px 28px rgba(0,0,0,.3)}
+.sidebar{grid-column:2;grid-row:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:22px;padding:2px 2px 12px;scrollbar-width:thin}
+.sidebar.show-settings>section:not(.settings),.sidebar:not(.show-settings)>.settings{display:none}
+.sidebar.show-settings{padding-bottom:0}
+.sidebar.show-settings::after{content:"";position:sticky;bottom:0;flex:none;height:34px;margin-top:-22px;background:linear-gradient(to bottom,transparent,var(--fp-bg));pointer-events:none}
+.section-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 10px;font-size:14px;font-weight:600;line-height:1.3;letter-spacing:0;color:var(--muted)}
+.cap{display:inline-block;text-transform:lowercase}
+.cap::first-letter{text-transform:uppercase}
+#zone-count{font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
+.zone-list,.area-types{display:flex;flex-direction:column;gap:6px}
+.area-types{margin-bottom:12px}
+.map.area-edit .zone{opacity:.45}
+.zone-row,.area-type{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:10px 12px 10px 14px;border:0;border-radius:12px;background:var(--raised);color:var(--ink);text-align:left}
+.zone-row:hover:not(:disabled),.area-type:hover:not(:disabled){background:var(--hover)}
+.zone-row.selected{background:color-mix(in srgb,var(--zone-color) 15%,var(--fp-bg));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--zone-color) 55%,transparent)}
+.area-type.selected{background:color-mix(in srgb,var(--area-color) 13%,var(--fp-bg));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--area-color) 60%,transparent)}
+.zone-row:disabled,.area-type:disabled{opacity:.5}
+.zone-row .swatch{width:12px;height:12px;border-radius:50%;background:var(--zone-color);flex-shrink:0}
+.area-type .swatch{width:14px;height:30px;border-radius:5px;flex-shrink:0;background:repeating-linear-gradient(45deg,var(--area-color) 0 2px,transparent 2px 5px);box-shadow:inset 0 0 0 1.5px var(--area-color)}
+.zone-info{flex:1;min-width:0}
+.zone-row strong,.area-type strong{display:block;font-size:16px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zone-row small,.area-type small{display:block;margin-top:2px;font-size:13px;line-height:1.35;color:var(--muted)}
+.zone-row small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.occ{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 9px;border-radius:13px;background:var(--zone-color);color:#08201a;font-size:13px;font-weight:700;flex-shrink:0}
+.occ[hidden]{display:none}
+.occ .ic{stroke-width:2.6}
+.occ b:empty{display:none}
+.empty{margin:0;padding:14px 16px;border-radius:12px;background:var(--raised);font-size:14px;line-height:1.55;color:var(--muted)}
+.empty b{color:var(--ink);font-weight:600}
+.empty.problem{background:color-mix(in srgb,var(--warn) 13%,var(--fp-bg));color:var(--ink)}
+.skeleton{height:60px;margin-bottom:6px;border-radius:12px;background:linear-gradient(90deg,var(--raised) 20%,var(--inset) 50%,var(--raised) 80%);background-size:200% 100%;animation:fp-shimmer 1.6s linear infinite}
+.inspector:empty{display:none}
+.small-note{margin:0 0 12px;font-size:13px;line-height:1.45;color:var(--muted)}
+.small-note b{color:var(--ink);font-weight:600}
+.field{display:block;margin:0 0 12px}
+.field-label{display:block;margin:0 0 6px;font-size:13px;color:var(--muted)}
+.input-wrap{display:flex;align-items:center;min-height:44px;border-radius:10px;background:var(--inset);transition:box-shadow .15s}
+.input-wrap:hover{box-shadow:inset 0 0 0 1px var(--line)}
+.input-wrap:focus-within{box-shadow:inset 0 0 0 2px var(--accent-ink)}
+.input-wrap:has(input:disabled){opacity:.5}
+.input-wrap input{flex:1;width:100%;min-width:0;height:44px;padding:0 12px;border:0;background:transparent;color:var(--ink);font-size:15px;outline:none}
+.suffix{padding-right:12px;font-style:normal;font-size:13px;color:var(--muted);white-space:nowrap}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fields .field{margin:0}
+.geo{margin:0 0 12px;border-radius:12px;background:var(--raised)}
+.geo summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border-radius:12px;cursor:pointer;list-style:none;font-size:14px;font-weight:500}
+.geo summary::-webkit-details-marker{display:none}
+.geo summary:hover{background:var(--inset)}
+.geo-sum{margin-left:auto;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.geo .ic-chevron{transition:transform .15s;color:var(--muted)}
+.geo[open] .ic-chevron{transform:rotate(180deg)}
+.geo .fields{padding:2px 12px 12px}
+.geo .input-wrap{background:var(--inset);min-height:40px}
+.geo .input-wrap input{height:40px;font-size:14px}
+.segmented{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:0 0 12px;padding:3px;border-radius:12px;background:var(--inset)}
+.segmented .btn{min-height:38px;border-radius:9px;background:transparent;color:var(--muted)}
+.segmented .btn:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--ink)}
+.segmented .btn.active,.segmented .btn.active:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 24%,var(--fp-bg));color:var(--accent-ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.inspector .btn.danger{margin-left:-8px;padding:0 10px}
+.inspector-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}
+.inspector-head .section-title{margin:0}
+.inspector .inspector-head .btn.danger{min-height:32px;margin:-4px -10px -4px 0;font-size:13px}
+.area-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.area-chip{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:15px;background:var(--raised);font-size:13px}
+.area-chip i{width:10px;height:10px;border-radius:3px;background:var(--area-color)}
+.target-card{padding:16px;border-radius:14px;background:var(--raised)}
+.target-card .section-title{font-size:16px;color:var(--ink)}
+.target-actions{display:flex;flex-direction:column;gap:8px}
+.target-actions .btn{justify-content:flex-start}
+.toggle-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px;margin:0 0 12px;padding:10px 12px;border-radius:12px;background:var(--raised)}
+.toggle-row>span:first-child{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500}
+.toggle-row .small-note{grid-column:1/-1;margin:0}
+.confirm{display:flex;align-items:flex-start;gap:10px;margin:0 0 12px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--warn) 13%,var(--fp-bg));font-size:13px;line-height:1.45;cursor:pointer}
+.confirm input{appearance:none;-webkit-appearance:none;display:grid;place-content:center;width:20px;height:20px;margin:0;flex-shrink:0;border-radius:6px;box-shadow:inset 0 0 0 2px var(--muted);cursor:pointer}
+.confirm input:checked{background:var(--accent);box-shadow:none}
+.confirm input:checked::after{content:"";width:10px;height:5px;border:solid var(--on-accent);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+.error-note{margin:0 0 12px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--danger) 13%,var(--fp-bg));color:var(--danger-ink);font-size:13px}
+.settings{display:flex;flex-direction:column;gap:16px}
+.settings-head{display:flex;align-items:flex-start;gap:6px;margin-left:-6px}
+.settings-head .section-title{margin:8px 0 2px;font-size:18px;color:var(--ink)}
+.settings-head .small-note{margin:0}
+.set-group{padding:2px 14px;border-radius:14px;background:var(--raised)}
+.group-title{margin:0 0 6px 4px;font-size:13px;font-weight:600;color:var(--muted)}
+.setting{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;min-height:52px;padding:8px 0;font-size:14px;line-height:1.35;border-top:1px solid color-mix(in srgb,var(--ink) 7%,transparent);cursor:pointer}
+.set-group .setting:first-child{border-top:0}
+.setting>span:first-child{grid-column:1}
+.setting select{grid-column:2;width:150px}
+.setting .input-wrap{grid-column:2;width:150px;min-height:38px}
+.setting .input-wrap input{height:38px;font-size:14px;padding-right:6px}
+.setting input[type=checkbox]{justify-self:end}
+.hint{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:-4px 0 10px;padding:0;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.hint.long{cursor:pointer}
+.hint.long:hover{color:var(--ink)}
+.hint.open{display:block}
+.setting input[type=checkbox],.toggle-row input{appearance:none;-webkit-appearance:none;grid-column:2;position:relative;width:40px;height:24px;margin:0;flex-shrink:0;border-radius:12px;background:var(--switch-off);cursor:pointer;transition:background .15s}
+.setting input[type=checkbox]::after,.toggle-row input::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.35);transition:left .15s}
+.setting input[type=checkbox]:checked,.toggle-row input:checked{background:var(--accent)}
+.setting input[type=checkbox]:checked::after,.toggle-row input:checked::after{left:19px}
+.setting input:disabled,.setting select:disabled,.toggle-row input:disabled{opacity:.45;cursor:not-allowed}
+.set-group.room{display:flex;flex-direction:column;gap:8px;padding:12px 14px}
+.set-group.room .small-note{margin:0 0 4px}
+.savebar{grid-column:2;grid-row:2;display:flex;flex-direction:column;gap:12px;margin-top:10px;padding:14px;border-radius:14px;background:var(--raised)}
+.savebar:not([data-state=idle]){animation:fp-rise .18s ease-out}
+/* At rest the bar is out of sight but still there, so a screen reader hears each new message. */
+.savebar[data-state=idle]{position:absolute;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.savebar[data-state=changes],.savebar[data-state=saving]{background:color-mix(in srgb,var(--accent) 13%,var(--fp-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 38%,transparent)}
+.savebar[data-state=error]{background:color-mix(in srgb,var(--danger) 13%,var(--fp-bg))}
+.savebar-head{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:600}
+.savebar-head:empty{display:none}
+.savebar-head i{width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.message{font-size:13px;line-height:1.45;color:var(--muted)}
+.savebar[data-state=toast] .message,.savebar[data-state=error] .message{font-size:14px;color:var(--ink)}
+.message.error,.savebar[data-state=error] .message.error{color:var(--danger-ink)}
+.message.success,.savebar[data-state=toast] .message.success{color:var(--accent-ink)}
+.message.dup{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.footer-actions{display:flex;gap:8px}
+.savebar:not([data-state=changes]):not([data-state=saving]) .footer-actions{display:none}
+.footer-actions .btn.primary{flex:1;min-height:42px}
+.footer-actions .btn.text{min-height:42px}
+@keyframes fp-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 55%,transparent)}70%,100%{box-shadow:0 0 0 7px transparent}}
+@keyframes fp-ring{from{transform:scale(1);opacity:.7}to{transform:scale(2.1);opacity:0}}
+@keyframes fp-spin{to{transform:rotate(360deg)}}
+@keyframes fp-shimmer{to{background-position:-200% 0}}
+@keyframes fp-rise{from{transform:translateY(6px);opacity:0}}
+/* A small map keeps one row of buttons: the hint drops its second part, zone type and snap move behind the ⋯ button,
+   and while one main tool is on the other one shows only its icon. */
+@container (max-width:640px){.map-hint .rest{display:none}}
+@container (max-width:560px){
+  .map-tools .btn.more{display:inline-flex;order:1}
+  .map-tools .zone-switch,.map-tools .snap-wrap{order:2}
+  .map-tools:not(.more-open) .zone-switch,.map-tools:not(.more-open) .snap-wrap{display:none}
+  .map-tools.more-open .snap-wrap{display:inline-flex}
+}
+@container (max-width:400px){
+  .map-tools.mode-areas .btn[data-action=draw],.map-tools.mode-draw .btn[data-action=areas]{padding:0 10px}
+  .map-tools.mode-areas .btn[data-action=draw] span,.map-tools.mode-draw .btn[data-action=areas] span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(pointer:coarse){.shortcut{display:none}}
+@media(max-width:760px){
+  :host{height:auto}
+  ha-card{display:block;height:auto;margin:0;overflow:clip}
+  header{min-height:56px;padding:8px 6px 8px 16px}
+  h1{flex-shrink:0;font-size:18px;overflow:visible}
+  .header-actions{flex:1 1 0;justify-content:flex-end}
+  .live{height:auto;min-height:30px;max-width:none;min-width:0;padding:4px 10px;border-radius:15px;font-size:12px;line-height:1.25;white-space:normal}
+  .live span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .main{display:block;padding:0 8px 8px}
+  .canvas-panel{border-radius:12px}
+  .map-wrap{flex:none;height:56vh;min-height:340px;max-height:540px}
+  .map-top{top:8px;left:8px;right:8px}
+  .map-zoom{right:8px;bottom:8px}
+  .map-zoom .icon-btn{width:36px;height:36px}
+  .legend{left:8px;right:56px;bottom:8px;width:auto}
+  ha-card.settings-open .canvas-panel{display:none}
+  .sidebar{overflow:visible;gap:18px;padding:16px 2px 4px}
+  .sidebar.show-settings{padding-bottom:4px}
+  .sidebar.show-settings::after{content:none}
+  .sidebar.has-target .inspector{order:-1}
+  .zone-row{min-height:54px;padding:8px 12px}
+  .zone-row strong{font-size:15px}
+  .savebar{position:sticky;bottom:0;z-index:5;margin:12px -8px -8px;border-radius:16px 16px 0 0;box-shadow:0 -6px 22px rgba(0,0,0,.3)}
+  .savebar[data-state=changes]{flex-direction:row;align-items:center;flex-wrap:wrap}
+  .savebar[data-state=changes] .savebar-text{flex:1;min-width:160px}
+  .savebar .footer-actions{flex:1 0 100%}
+  .shortcut{display:none}
+}
 `;
 
 export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
@@ -445,7 +833,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(this.mqttFailedKey||!this._hass?.connection?.subscribeMessage)return tr('Live MQTT is unavailable. Check the HA MQTT integration or enable these entities: {names}.',{names});
         return null;
     }
-    connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted){this.offCheck();this.renderLive();}},1000);if(this.mounted)this.resizeObs?.observe(this.svg);void this.ensureTrackingSubscription();}
+    connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted){this.offCheck();this.renderLive();this.renderBar();this.applyTheme();}},1000);if(this.mounted)this.resizeObs?.observe(this.svg);void this.ensureTrackingSubscription();}
     disconnectedCallback(){clearInterval(this.clock);this.clock=null;clearTimeout(this.learnTimer);clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.resizeObs?.disconnect();this.stopTrackingSubscription();}
     entity(domain,key){return this.fp?.keys?.[`${domain}.${key}`]??`${domain}.${this.device}_${key}`;}
     state(domain,key){return this._hass?.states?.[this.entity(domain,key)]?.state;}
@@ -453,31 +841,60 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     inside(selector){return this.shadowRoot.querySelector(selector).contains(this.shadowRoot.activeElement);}
     // Listeners on the shadow root itself are added once; build() makes everything inside it.
     mount(){
-        this.shadowRoot.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b&&!b.disabled)this.action(b.dataset.action,b);const row=e.target.closest('[data-zone]');if(row&&!this.saving){this.selected=Number(row.dataset.zone);this.target=null;this.mode='select';this.render();}});
+        this.shadowRoot.addEventListener('click',e=>{
+            // 'Ignore this spot' swaps the panel under the pointer: the second click of a double-click there must not land on
+            // what took its place (F17). Single clicks and keys are never dropped.
+            const g=this.clickGuard;if(g&&e.detail>1&&Date.now()<g.until&&Math.abs(e.clientX-g.x)<10&&Math.abs(e.clientY-g.y)<10)return;
+            // A long settings hint opens on a tap; it is not part of the control above it.
+            const hint=e.target.closest('.hint[data-hint]');if(hint){hint.classList.toggle('open');(this.openHints??=new Set())[hint.classList.contains('open')?'add':'delete'](hint.dataset.hint);return;}
+            const b=e.target.closest('[data-action]');if(b&&!b.disabled){if(b.dataset.action==='ignore-target')this.clickGuard={until:Date.now()+700,x:e.clientX,y:e.clientY};this.action(b.dataset.action,b);}const row=e.target.closest('[data-zone]');if(row&&!this.saving){this.selected=Number(row.dataset.zone);this.target=null;this.mode='select';this.render();}});
         this.shadowRoot.addEventListener('keydown',e=>this.keyDown(e));
         this.build();
     }
+    // True on a phone-sized screen, where the panels sit below the map.
+    narrow(){return Boolean(globalThis.matchMedia?.('(max-width: 760px)').matches);}
     // The card in the current language. Built again when the Home Assistant language changes; the last message stays.
     build(){
-        const message=this.noticed&&this.shadowRoot.querySelector('#message');
-        this.builtIn=language;this.resizeObs?.disconnect();
+        const message=this.noticed&&this.shadowRoot.querySelector('#message'),u=this.uid;
+        this.builtIn=language;this.resizeObs?.disconnect();this.fontFamily=null;this.patternKey=null;this.themeBg=null;
+        this.coarse=Boolean(globalThis.matchMedia?.('(pointer: coarse)').matches);
         this.shadowRoot.innerHTML=`<style>${STYLE}</style><ha-card>
-<header><div><div class="eyebrow">${tr('AQARA FP400 · SPATIAL CONTROL')}</div><h1>${tr('Room zones')}</h1><div class="subtitle">${tr('Draw your room. Give every space its own presence sensor.')}</div></div><div class="header-actions"><div class="live" id="live"><i></i><span>${tr('Connecting')}</span></div><button class="btn" data-action="settings" aria-label="${tr('Sensor settings')}">⚙<span class="label"> ${tr('Settings')}</span></button></div></header>
+<header><h1>${tr('Room zones')}</h1><div class="header-actions"><div class="live" id="live"><i></i><span>${tr('Connecting')}</span></div><button class="icon-btn" data-action="settings" aria-label="${tr('Sensor settings')}" title="${tr('Settings')}">${maskIcon('settings',22)}</button></div></header>
 <div id="tracking-help" class="tracking-help" hidden></div>
-<div class="main"><section class="canvas-panel"><div class="toolbar"><div class="toolbar-group"><button class="btn" data-action="zone-mode" aria-label="${tr('Switch zone type')}">${tr('Software zones')}</button><button class="btn" data-action="draw">＋ ${tr('Draw zone')}</button><button class="btn" data-action="areas">▦ ${tr('Areas')}</button></div><div class="toolbar-group"><label><span class="shortcut">${tr('Snap')} </span><select class="snap-select" id="snap" aria-label="${tr('Grid snap')}"><option value="50">${tr('0.5 m grid')}</option><option value="10">${tr('0.1 m grid')}</option><option value="0">${tr('Free draw')}</option></select></label><button class="btn icon" data-action="zoom-in" aria-label="${tr('Zoom in')}">＋</button><button class="btn icon" data-action="zoom-out" aria-label="${tr('Zoom out')}">−</button><button class="btn" data-action="fit">${tr('Fit')}</button></div></div>
-<div class="map-wrap"><div class="map-canvas"><svg class="map" tabindex="0" aria-label="${tr('Room map. Drag empty space to pan, wheel to zoom, drag a zone to move it, drag corners to resize, click a dot to inspect a target.')}" role="img"><defs><pattern id="${this.uid}-small" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M 50 0 L 0 0 0 50" fill="none" stroke="#2a3c48" stroke-width=".6" vector-effect="non-scaling-stroke"/></pattern><pattern id="${this.uid}-large" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#${this.uid}-small)"/><path d="M 100 0 L 0 0 0 100" fill="none" stroke="#38505c" stroke-width=".7" vector-effect="non-scaling-stroke"/></pattern>${Object.entries(AREAS).map(([type,a])=>areaPattern(this.uid,type,a.color)).join('')}<clipPath id="${this.uid}-range"><rect id="range" x="-400" y="-1000" width="800" height="1050"/></clipPath></defs><rect x="-3000" y="-3000" width="6000" height="6000" fill="#101d27"/><rect x="-3000" y="-3000" width="6000" height="6000" fill="url(#${this.uid}-large)" clip-path="url(#${this.uid}-range)"/><g id="sensor-frame"><rect id="range-outline" x="-400" y="-1000" width="800" height="1050" fill="none" stroke="#4b6472" stroke-dasharray="4 6" vector-effect="non-scaling-stroke" visibility="hidden"/><path id="view-cone" d="M 0 0 L -400 -700 M 0 0 L 400 -700" stroke="#67e4b819" fill="none" stroke-dasharray="5 7" vector-effect="non-scaling-stroke"/><g id="areas"></g></g><g id="zones"></g><g id="sensor"></g><g id="targets"></g><g id="pending-areas"></g></svg></div><div class="ruler-y" id="ruler-y"></div><div class="ruler-x" id="ruler-x"></div><div class="ruler-corner"></div></div>
-<div class="legend"><span><i></i>${tr('Live target positions')}</span><span id="map-hint">${tr('Drag the grid to pan · wheel to zoom · click a zone to select')}</span><span class="shortcut">${tr('Arrow keys nudge · Esc cancels')}</span></div></section>
-<aside class="sidebar"><section><h2 class="section-title">${tr('YOUR ZONES')} <span id="zone-count">0 / 8</span></h2><div class="zone-list" id="zone-list"></div></section><section class="inspector" id="inspector"></section><section class="settings" id="settings"></section></aside></div>
-<footer class="footer"><div class="message" id="message" role="status" aria-live="polite">${tr('Loading your saved zones…')}</div><div class="footer-actions"><button class="btn" data-action="discard" disabled>${tr('Discard')}</button><button class="btn primary" data-action="save" disabled>${tr('Save zones')}</button></div></footer></ha-card>`;
-        this.mounted=true;this.svg=this.shadowRoot.querySelector('svg');
+<div class="main"><section class="canvas-panel"><div class="map-wrap"><div class="map-canvas"><svg class="map" tabindex="0" aria-label="${tr('Room map. Drag empty space to pan, wheel to zoom, drag a zone to move it, drag corners to resize, click a dot to inspect a target.')}" role="img"><defs><pattern id="${u}-small" width="50" height="50" patternUnits="userSpaceOnUse"><path class="grid-minor" d="M 50 0 L 0 0 0 50" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern><pattern id="${u}-large" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#${u}-small)"/><path class="grid-major" d="M 100 0 L 0 0 0 100" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern><radialGradient id="${u}-cone" cx="0" cy="0" r="1000" gradientUnits="userSpaceOnUse"><stop offset="0" class="cone-a"/><stop offset="1" class="cone-b"/></radialGradient><clipPath id="${u}-range"><rect id="range" x="-400" y="-1000" width="800" height="1050"/></clipPath><clipPath id="${u}-range-local"><rect id="range-local" x="-400" y="-1000" width="800" height="1050"/></clipPath></defs><defs id="dyn-defs"></defs><rect class="map-bg" x="-3000" y="-3000" width="6000" height="6000"/><rect x="-3000" y="-3000" width="6000" height="6000" fill="url(#${u}-large)" clip-path="url(#${u}-range)"/><g id="sensor-frame"><path id="view-cone" d="M 0 0 L -1143 -2000 L 1143 -2000 Z" fill="url(#${u}-cone)" clip-path="url(#${u}-range-local)"/><g id="areas"></g><path id="range-outline" class="range-outline" d="" vector-effect="non-scaling-stroke"/></g><g id="zones"></g><g id="sensor"></g><g id="targets"></g><g id="pending-areas"></g></svg></div><div class="ruler-y" id="ruler-y"></div><div class="ruler-x" id="ruler-x"></div>
+<div class="map-top"><div class="map-tools"><button class="btn zone-switch" data-action="zone-mode" aria-label="${tr('Switch zone type')}">${icon('swap')}<span>${tr('Software zones')}</span></button><button class="btn tonal" data-action="draw">${icon('plus')}<span>${tr('Draw zone')}</span></button><button class="btn" data-action="areas">${icon('areas')}<span>${tr('Areas')}</span></button><label class="snap-wrap" title="${tr('Snap')}"><select class="snap-select" id="snap" aria-label="${tr('Grid snap')}"><option value="50">${tr('0.5 m grid')}</option><option value="10">${tr('0.1 m grid')}</option><option value="0">${tr('Free draw')}</option></select></label><button class="btn more" data-action="more" aria-label="${tr('More')}" title="${tr('More')}" aria-expanded="false">${icon('more')}</button></div><div class="map-hint" id="map-hint">${tr('Drag the grid to pan · wheel to zoom · click a zone to select')}</div></div>
+<div class="map-empty" id="map-empty" hidden><button class="btn primary" data-action="draw-first">${icon('plus',20)}<span>${tr('Draw zone')}</span></button></div>
+<div class="map-zoom"><button class="icon-btn" data-action="zoom-in" aria-label="${tr('Zoom in')}" title="${tr('Zoom in')}">${icon('zoomIn')}</button><button class="icon-btn" data-action="zoom-out" aria-label="${tr('Zoom out')}" title="${tr('Zoom out')}">${icon('zoomOut')}</button><button class="icon-btn" data-action="fit" aria-label="${tr('Fit')}" title="${tr('Fit')}">${icon('fit')}</button><span class="sep"></span><button class="icon-btn" data-action="legend" aria-label="${tr('Map key')}" title="${tr('Map key')}" aria-expanded="false">${icon('help')}</button></div>
+<div class="legend" id="legend" hidden><strong>${tr('Map key')}</strong><div class="legend-row"><i class="lg-dot"></i><span>${tr('Live target positions')}</span></div><div class="legend-row"><i class="lg-ring"></i><span class="cap">${tr('still')}</span></div><div class="legend-row"><i class="lg-thing"></i><span>${tr('The sensor thinks this is not a person.')}</span></div>${Object.values(AREAS).map(a=>`<div class="legend-row"><i class="lg-area" style="--area-color:${a.color}"></i><span>${tr(a.label)}</span></div>`).join('')}<p>${tr('Draw up to eight rectangles. Drag a zone to move it; drag a corner to resize it. Click a dot to see a target.')}</p><p class="shortcut">${tr('Arrow keys nudge · Esc cancels')}</p></div></div></section>
+<aside class="sidebar"><section class="zones-section"><h2 class="section-title"><span class="cap">${tr('YOUR ZONES')}</span><span id="zone-count">0 / 8</span></h2><div class="zone-list" id="zone-list"></div></section><section class="inspector" id="inspector"></section><section class="settings" id="settings"></section></aside>
+<div class="savebar footer" id="savebar" data-state="idle"><div class="savebar-text"><div class="savebar-head" id="savebar-head"></div><div class="message" id="message" role="status" aria-live="polite">${tr('Loading your saved zones…')}</div></div><div class="footer-actions"><button class="btn text" data-action="discard" disabled>${tr('Discard')}</button><button class="btn primary" data-action="save" disabled><span>${tr('Save zones')}</span></button></div></div></div></ha-card>`;
+        this.mounted=true;this.svg=this.shadowRoot.querySelector('svg.map');
         if(message){const el=this.shadowRoot.querySelector('#message');el.textContent=message.textContent;el.className=message.className;}
         this.shadowRoot.querySelector('#snap').addEventListener('change',e=>{this.snap=Number(e.target.value);});
         this.shadowRoot.querySelector('#inspector').addEventListener('change',e=>{if(e.target.dataset.overwrite){const id=Number(e.target.dataset.overwrite);e.target.checked?this.overwriteNative.add(id):this.overwriteNative.delete(id);this.renderButtons();}else if(e.target.dataset.nativeTimeout){const id=Number(e.target.dataset.nativeTimeout);this.applySetting(e.target,['number',`zone_${id}_absence_timeout`,tr('Zone {id} empty delay',{id}),{unit:'s',min:0}]);}else this.editField(e);});
+        // The folded size fields stay open or closed the way they were left.
+        this.shadowRoot.querySelector('#inspector').addEventListener('toggle',e=>{if(e.target.classList?.contains('geo'))this.geoOpen=e.target.open;},true);
         this.shadowRoot.querySelector('#settings').addEventListener('change',e=>this.applySetting(e.target));
         this.svg.addEventListener('pointerdown',e=>this.pointerDown(e));this.svg.addEventListener('pointermove',e=>this.pointerMove(e));this.svg.addEventListener('pointerup',e=>this.pointerEnd(e));this.svg.addEventListener('pointercancel',e=>this.pointerEnd(e,true));this.svg.addEventListener('lostpointercapture',e=>this.pointerEnd(e,true));
         this.svg.addEventListener('wheel',e=>this.wheel(e),{passive:false});
-        if(globalThis.ResizeObserver)(this.resizeObs??=new ResizeObserver(()=>this.renderRulers())).observe(this.svg);
-        this.render();
+        this.svg.addEventListener('focus',()=>{if(Date.now()-(this.pointerAt??0)>300)this.svg.classList.remove('by-pointer');});
+        // Labels, handles and dots are sized in screen pixels, so a new size redraws the map, not just the rulers.
+        if(globalThis.ResizeObserver)(this.resizeObs??=new ResizeObserver(entries=>{const r=entries.at(-1)?.contentRect;if(r)this.svgSize={w:r.width,h:r.height};this.renderMap();this.renderLive();})).observe(this.svg);
+        this.render();this.applyTheme();
+    }
+    // A light Home Assistant theme gets darker accents where the pale ones would vanish on white.
+    applyTheme(){
+        const card=this.shadowRoot?.querySelector?.('ha-card');if(!globalThis.Element||!(card instanceof globalThis.Element))return;
+        const bg=getComputedStyle(card).backgroundColor;if(bg===this.themeBg)return;this.themeBg=bg;
+        const n=(bg.match(/[\d.]+/g)??[]).map(Number),scale=bg.startsWith('color(')?255:1,[r=0,g=0,b=0]=n.slice(0,3).map(v=>v*scale),alpha=n.length>3?n[3]:1;
+        const light=alpha>.5&&(.2126*r+.7152*g+.0722*b)/255>.6;
+        if(card.classList.contains('light')!==light){card.classList.toggle('light',light);this.patternKey=null;this.renderAreas();}
+    }
+    // Text width for the map's name labels.
+    measure(text,size=13,weight=600){
+        const ctx=this.measureCtx??=globalThis.document?.createElement('canvas').getContext('2d');if(!ctx)return text.length*size*.6;
+        this.fontFamily??=getComputedStyle(this.svg).fontFamily||'sans-serif';
+        ctx.font=`${weight} ${size}px ${this.fontFamily}`;return ctx.measureText(text).width;
     }
     sync(){
         this.chooseMode();this.nameZones();
@@ -512,7 +929,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         }
         if(!this.firstFit && this.zonesKnown){
             const note=this.deviceNote??this.offNote();this.offShown=this.deviceNote?null:note;
-            this.firstFit=true;this.lastProblem=null;this.view=fitView(this.mapPoints(),this.rotation,this.limits);this.selected=Number(Object.keys(this.drafts).find(id=>this.drafts[id]))||null;changed=true;this.notice(note??tr('All changes are saved.'),note?'error':'');
+            this.firstFit=true;this.lastProblem=null;this.view=fitView(this.mapPoints(),this.rotation,this.limits);this.selected=null;changed=true;this.notice(note??tr('All changes are saved.'),note?'error':'');
         }else this.offCheck();
         const areas=Object.keys(AREAS).map(t=>`${this.areaMask(t)}${this.areaReady(t)}${this.available('text',`${t}_zone_remove`)}`).join();
         if(areas!==this.lastAreas){this.lastAreas=areas;changed=true;}
@@ -533,12 +950,16 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     }
     // A zone shows a state whenever the converter has one (fresh positions, or held by the sensor's own presence).
     zoneLive(id){return this.native?this.nativeStatus(id)==='ready'&&['on','off'].includes(this.state('binary_sensor',this.zoneKey(id,'occupancy'))):this.state('binary_sensor',`software_zone_${id}_available`)==='on';}
-    notice(text,type=''){if(!this.mounted)return;this.noticed=true;const el=this.shadowRoot.querySelector('#message');el.textContent=text;el.className=`message ${type}`;}
+    notice(text,type=''){if(!this.mounted)return;this.noticed=true;const el=this.shadowRoot.querySelector('#message');el.textContent=text;el.className=`message ${type}`;this.noticeAt=Date.now();this.renderBar();}
     // Checked before it is kept, so a shape that is not a valid zone never becomes the draft.
     mark(id,z){const unchanged=this.same(z,this.saved[id]);if(!this.dirty.has(id))this.base[id]=clone(this.saved[id]);this.drafts[id]=z;if(unchanged){this.dirty.delete(id);delete this.base[id];}else this.dirty.add(id);this.notice(this.dirty.size?trn(this.dirty.size,'{n} zone with unsaved changes.','{n} zones with unsaved changes.'):tr('All changes are saved.'));}
     action(action,el){
+        if(action==='draw-first')action='draw';
+        // Only what the card shows: the phone's extra buttons and the map key.
+        if(action==='more'){this.moreOpen=!this.moreOpen;this.renderButtons();return;}
+        if(action==='legend'){this.legendOpen=!this.legendOpen;this.renderButtons();return;}
         if(action==='zone-mode'){this.switchZones();return;}
-        if(action==='settings'){this.panel=this.panel==='settings'?'zones':'settings';this.render();return;}
+        if(action==='settings'){this.panel=this.panel==='settings'?'zones':'settings';this.render();if(this.panel==='settings'&&this.narrow())this.shadowRoot.querySelector('#settings')?.scrollIntoView?.({block:'start'});return;}
         if(action==='learn'){this.learn();return;}
         if(action==='refresh'){this.press('refresh_configuration',tr('Asked the sensor for its current settings and areas.'));return;}
         if(this.saving)return;
@@ -546,7 +967,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(action==='forget-target'){this.forgetTarget(this.target);return;}
         if(action==='discard'){for(const id of this.dirty)this.drafts[id]=clone(this.saved[id]);this.dirty.clear();this.base={};this.overwriteNative.clear();this.pendingAreas=[];this.pendingClears.clear();this.mode='select';this.notice(tr('Changes discarded.'));}
         else if(action==='native-paint'){if(!this.nativeEditable(this.selected))return;this.nativeTool=el.dataset.tool;this.mode='native-paint';this.notice(this.nativeTool==='remove'?tr('Drag to erase 0.5 m cells. Save to apply.'):tr('Drag to paint 0.5 m cells. Save to apply.'));}
-        else if(action==='draw'){if(this.mode==='draw'){this.mode='select';this.render();return;}if(!this.zonesKnown){this.notice(tr('Wait for all eight zone controls to connect.'),'error');return;}if(this.freeId()===null){this.notice(tr('All eight zones are in use. Delete a zone to make room.'),'error');return;}this.mode='draw';this.target=null;this.notice(tr('Drag across the grid to draw a zone. Nothing changes until you save.'));}
+        else if(action==='draw'){if(this.mode==='draw'){this.mode='select';this.render();return;}if(!this.zonesKnown){this.notice(tr('Wait for all eight zone controls to connect.'),'error');return;}if(this.freeId()===null){this.notice(tr('All eight zones are in use. Delete a zone to make room.'),'error');return;}this.mode='draw';this.target=null;this.panel='zones';this.notice(tr('Drag across the grid to draw a zone. Nothing changes until you save.'));}
         else if(action==='areas'){
             if(this.mode==='areas'){this.cancelAreas();return;}
             const ready=Object.keys(AREAS).filter(t=>this.areaReady(t));
@@ -562,18 +983,25 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         }
         else if(action==='ignore-target')this.ignoreSpot();
         else if(action==='close-target')this.target=null;
-        else if(action==='fit')this.view=fitView(this.mapPoints(),this.rotation,this.limits);
+        // Fit frames the room; pressed again straight away, it shows every ignore spot and doorway too.
+        else if(action==='fit'){const all=Boolean(this.fitted&&!this.fitted.all&&['x','y','width','height'].every(key=>this.fitted.view[key]===this.view[key]));this.view=fitView(this.mapPoints(all),this.rotation,this.limits);this.fitted={view:this.view,all};}
         else if(action==='zoom-in'||action==='zoom-out')this.zoomAt(action==='zoom-in'?.8:1.25);
-        else if(action==='delete'&&this.selected){if(this.native&&!this.nativeEditable(this.selected))return;this.mark(this.selected,null);this.notice(tr('Zone marked for removal. Save to apply, or Discard to undo.'));}
+        else if(action==='delete'&&this.selected){if(this.native&&!this.nativeEditable(this.selected))return;this.mark(this.selected,null);this.notice(this.dirty.has(this.selected)?tr('Zone marked for removal. Save to apply, or Discard to undo.'):tr('New zone removed.'));}
         this.render();
     }
     // Everything worth showing, in map coordinates. Outside-room cells are not part of the room, so they don't widen the view.
-    mapPoints(){
+    // Ignore spots and doorways around a room can reach far past it, so they only count up to 0.5 m beyond the zones,
+    // the dots and the sensor (S1); all of them do when asked (the second press of Fit) or when there is nothing else.
+    mapPoints(all=false){
         const corners=(r,deg)=>[[r.x_min,r.y_min],[r.x_max,r.y_min],[r.x_max,r.y_max],[r.x_min,r.y_max]].map(([x,y])=>turn({x,y},deg-this.rotation));
-        return [...Object.values(this.drafts).filter(z=>z&&z!=='unmanaged').flatMap(z=>this.native?[...maskBits(z.mask_hex)].flatMap(bit=>corners(cellOf(bit,this.gridY0),0)):corners(z,z.rotation??0)),
+        const core=[...Object.values(this.drafts).filter(z=>z&&z!=='unmanaged').flatMap(z=>this.native?[...maskBits(z.mask_hex)].flatMap(bit=>corners(cellOf(bit,this.gridY0),0)):corners(z,z.rotation??0)),
             ...this.pendingAreas.filter(o=>o.type!=='edge'&&o.op==='add').flatMap(o=>corners(o.rect,o.rotation??0)),
-            ...['interference','entry_exit'].flatMap(t=>[...this.draftBits(t)].flatMap(bit=>corners(cellOf(bit,this.gridY0),0))),
             ...(this.fresh()?this.targets():[]).map(t=>turn(t,-this.rotation))];
+        const cells=['interference','entry_exit'].flatMap(t=>[...this.draftBits(t)].map(bit=>corners(cellOf(bit,this.gridY0),0)));
+        if(all||!core.length)return [...core,...cells.flat()];
+        const xs=core.map(p=>p.x),ys=core.map(p=>p.y),near={x_min:Math.min(...xs,0)-50,x_max:Math.max(...xs,0)+50,y_min:Math.min(...ys,0)-50,y_max:Math.max(...ys,0)+50};
+        const touches=c=>Math.max(...c.map(p=>p.x))>near.x_min&&Math.min(...c.map(p=>p.x))<near.x_max&&Math.max(...c.map(p=>p.y))>near.y_min&&Math.min(...c.map(p=>p.y))<near.y_max;
+        return [...core,...cells.filter(touches).flat().map(p=>({x:clamp(p.x,near.x_min,near.x_max),y:clamp(p.y,near.y_min,near.y_max)}))];
     }
     // An area drag as it will be saved: trimmed to the sensor grid on a straight map; on a turned map it must cover a cell.
     areaRect(r){
@@ -623,6 +1051,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     }
     point(event){const p=this.svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const m=this.svg.getScreenCTM();if(!m)return {x:0,y:0};const v=p.matrixTransform(m.inverse());return {x:v.x,y:-v.y};}
     pointerDown(event){
+        // The map's focus ring is for keyboard use only, not after a click.
+        this.svg.classList.add('by-pointer');this.pointerAt=Date.now();
+        // A click on the map closes the map key and the phone's extra buttons.
+        if(this.legendOpen||this.moreOpen){this.legendOpen=false;this.moreOpen=false;this.renderButtons();}
         // A second finger (or a palm) must not take over a drag that is already running.
         if(this.saving||event.button>0||(this.drag&&this.drag.pointer!==event.pointerId))return;
         const p=this.point(event),handle=event.target.closest('[data-handle]'),zone=event.target.closest('[data-map-zone]'),dot=event.target.closest('[data-target]');
@@ -638,9 +1070,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const id=Number(dot.dataset.target),t=this.targets().find(t=>t.id===id);
             event.preventDefault();this.svg.focus({preventScroll:true});this.target=id;this.targetAt=t?{x:t.x,y:t.y}:null;this.selected=null;this.panel='zones';this.render();return;
         }else if(zone&&this.native){
-            event.preventDefault();this.svg.focus({preventScroll:true});this.selected=Number(zone.dataset.mapZone);this.target=null;this.render();return;
+            event.preventDefault();this.svg.focus({preventScroll:true});this.selected=Number(zone.dataset.mapZone);this.target=null;this.panel='zones';this.render();return;
         }else if(zone){
-            const id=Number(zone.dataset.mapZone);this.selected=id;this.target=null;this.drag={kind:handle?'resize':'move',corner:handle?.dataset.handle,id,start:p,original:clone(this.drafts[id]),turn:this.rotation-(this.drafts[id].rotation??0),pointer:event.pointerId};
+            const id=Number(zone.dataset.mapZone);this.selected=id;this.target=null;if(this.panel==='settings'){this.panel='zones';this.renderButtons();}this.drag={kind:handle?'resize':'move',corner:handle?.dataset.handle,id,start:p,original:clone(this.drafts[id]),turn:this.rotation-(this.drafts[id].rotation??0),pointer:event.pointerId};
         }else {
             this.drag={kind:'pan',startView:{...this.view},clientStart:{x:event.clientX,y:event.clientY},scale:this.svg.getScreenCTM()?.a||1,moved:false,pointer:event.pointerId};
             this.svg.classList.add('panning');
@@ -721,6 +1153,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.renderMap();this.renderLive();
     }
     keyDown(event){
+        if(event.target===this.svg)this.svg.classList?.remove('by-pointer');
         if(this.saving)return;
         // Esc in a field (Settings, zone details) belongs to that field: it must not throw unsaved edits away.
         if(event.key==='Escape'&&event.target?.closest?.('input,select,textarea'))return;
@@ -732,11 +1165,15 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
                 if(d.kind==='draw')this.selected=d.prevSelected;
                 if(this.builtIn!==language)this.build();else this.render();return; // build() draws it all
             }
+            // An open map key or ⋯ menu closes first.
+            if(this.legendOpen||this.moreOpen){this.legendOpen=false;this.moreOpen=false;this.renderButtons();return;}
             if(this.mode==='areas'){this.cancelAreas();return;}
             this.mode='select';this.target=null;this.render();return;
         }
         if(event.target!==this.svg)return;
-        const z=this.drafts[this.selected];if(this.native||!z||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+        const z=this.drafts[this.selected];if(this.native||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+        // The card opens with nothing selected: the first arrow picks the first zone, the next ones move it.
+        if(!z){const first=[1,2,3,4,5,6,7,8].find(id=>this.drafts[id]);if(first&&this.mode==='select'){event.preventDefault();this.selected=first;this.target=null;this.render();}return;}
         event.preventDefault();const step=event.shiftKey?10:(this.snap||10);
         // Arrows move along the map; a zone drawn on a differently turned map moves in its own frame.
         const d=turn({x:event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0,y:event.key==='ArrowDown'?-step:event.key==='ArrowUp'?step:0},this.rotation-(z.rotation??0));
@@ -770,57 +1207,124 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         }catch(error){this.notice(error.message,'error');this.renderInspector();}
     }
     render(){if(!this.mounted)return;this.renderMap();this.renderList();this.renderInspector();this.renderSettings();this.renderLive();this.renderButtons();}
+    // Map units per screen pixel: labels, handles and dots keep one size on screen at any zoom and card size.
+    px(){const a=this.svg?.getScreenCTM?.()?.a;return a>0&&Number.isFinite(a)?1/a:this.view.width/700;}
     renderMap(){
         if(!this.mounted)return;
-        const v=this.view,scale=v.width/700,fs=12*scale,handle=8*scale;
-        this.svg.setAttribute('viewBox',`${v.x} ${-v.y-v.height} ${v.width} ${v.height}`);this.svg.classList.toggle('draw',this.mode==='draw');this.svg.classList.toggle('areas',this.mode==='areas'||this.mode==='native-paint');
+        const v=this.view,l=this.limits,size=this.svgSize;
+        // On a wall a strip below the range is left for the ruler, so it never sits on a zone at the sensor.
+        const pad=l!==CEILING_LIMITS&&size?.w>0&&size?.h>0?26/Math.min(size.w/v.width,size.h/v.height):0;
+        this.svg.setAttribute('viewBox',`${v.x} ${-v.y-v.height} ${v.width} ${v.height+pad}`);this.svg.classList.toggle('draw',this.mode==='draw');this.svg.classList.toggle('areas',this.mode==='areas'||this.mode==='native-paint');this.svg.classList.toggle('area-edit',this.mode==='areas');
+        const k=this.k=this.px();
         // The map is drawn square to the room: things in the sensor's own frame are turned onto it (SVG rotate(a) turns by -a).
         for(const sel of ['#sensor-frame','#range'])this.shadowRoot.querySelector(sel).setAttribute('transform',`rotate(${this.rotation})`);
-        this.shadowRoot.querySelector('#range-outline').setAttribute('visibility',this.rotation?'visible':'hidden'); // on a turned map the grid's edge is hard to see
-        const l=this.limits;for(const sel of ['#range','#range-outline']){const r=this.shadowRoot.querySelector(sel);r.setAttribute('x',l.x_min);r.setAttribute('y',-l.y_max);r.setAttribute('width',l.x_max-l.x_min);r.setAttribute('height',l.y_max-l.y_min);}
+        for(const sel of ['#range','#range-local']){const r=this.shadowRoot.querySelector(sel);r.setAttribute('x',l.x_min);r.setAttribute('y',-l.y_max);r.setAttribute('width',l.x_max-l.x_min);r.setAttribute('height',l.y_max-l.y_min);}
+        // The edge of what the sensor sees. On a wall the strip behind it is no real edge, so that side stays open.
+        this.shadowRoot.querySelector('#range-outline').setAttribute('d',l===CEILING_LIMITS?`M${l.x_min} ${-l.y_min}V${-l.y_max}H${l.x_max}V${-l.y_min}Z`:`M${l.x_min} ${-l.y_min}V${-l.y_max}H${l.x_max}V${-l.y_min}`);
+        // On a wall the spare room of a tall or wide card goes to the far side of the room, so the sensor sits at the bottom.
+        this.svg.setAttribute('preserveAspectRatio',l===CEILING_LIMITS?'xMidYMid meet':'xMidYMax meet');
         this.shadowRoot.querySelector('#view-cone').setAttribute('visibility',l===CEILING_LIMITS?'hidden':'visible');
-        const shapes=Object.entries(this.drafts).filter(([,z])=>z&&z!=='unmanaged').map(([id,z])=>{
+        const someSelected=this.selected&&this.drafts[this.selected]&&this.drafts[this.selected]!=='unmanaged';
+        let shapes='',labels='';
+        for(const [id,z] of Object.entries(this.drafts)){
+            if(!z||z==='unmanaged')continue;
+            const n=Number(id),c=COLORS[n-1],dirty=this.dirty.has(n),selected=n===this.selected;
+            const occupied=!dirty&&this.zoneLive(id)&&this.state('binary_sensor',this.zoneKey(n,'occupancy'))==='on',count=occupied?Number(this.state('sensor',this.zoneKey(n,'count'))):0;
+            const cls=`zone${occupied?' occ':''}${selected?' sel':''}${dirty?' dirty':''}${someSelected&&!selected?' dim':''}`;
+            let anchor,width,height,by;
             if(this.native){
-                const c=COLORS[id-1],dirty=this.dirty.has(Number(id)),occupied=!dirty&&this.zoneLive(id)&&this.state('binary_sensor',this.zoneKey(id,'occupancy'))==='on';
-                return `<g data-map-zone="${id}" transform="rotate(${this.rotation})">${[...maskBits(z.mask_hex)].map(bit=>{const r=cellOf(bit,this.gridY0);return `<rect x="${r.x_min}" y="${-r.y_max}" width="50" height="50" fill="${c}" fill-opacity="${occupied?.4:.18}" stroke="${c}" stroke-width="${Number(id)===this.selected?2:1}" ${dirty?'stroke-dasharray="4 3"':''} vector-effect="non-scaling-stroke"/>`;}).join('')}</g>`;
+                const bits=maskBits(z.mask_hex)??new Set();
+                const cells=[...bits].map(bit=>{const r=cellOf(bit,this.gridY0);return `<rect class="cell" x="${r.x_min}" y="${-r.y_max}" width="50" height="50"/>`;}).join('');
+                const outline=outlinePath(bits,this.gridY0),glow=selected||occupied?`<path class="zone-glow${selected?' sel-glow':''}" d="${outline}" vector-effect="non-scaling-stroke"/>`:'';
+                shapes+=`<g class="${cls} native" style="--zc:${c}" data-map-zone="${id}" transform="rotate(${this.rotation})">${glow}<path class="cell-fill" d="${cellsPath(bits,this.gridY0)}"/><path class="cell-outline" d="${outline}" vector-effect="non-scaling-stroke"/>${cells}</g>`;
+                // The label goes on the top row's leftmost cell.
+                const top=[...bits].map(bit=>cellOf(bit,this.gridY0)).sort((a,b)=>b.y_max-a.y_max||a.x_min-b.x_min)[0];
+                if(!top)continue;
+                anchor={x:top.x_min,y:-top.y_max};width=50*[...bits].filter(bit=>cellOf(bit,this.gridY0).y_max===top.y_max).length;by=this.rotation;
+                height=top.y_max-Math.min(...[...bits].map(bit=>cellOf(bit,this.gridY0).y_min));
+            }else{
+                const w=z.x_max-z.x_min,h=z.y_max-z.y_min;by=this.rotation-(z.rotation??0);
+                const side=Math.min(w,h)/k,corner=(x,y,name)=>{const hit=Math.min(this.coarse?44:28,Math.max(12,side/3))*k,dot=5.5*k;return `<g class="handle" data-handle="${name}"><rect class="handle-hit" x="${x-hit/2}" y="${y-hit/2}" width="${hit}" height="${hit}"/><circle class="handle-dot" cx="${x}" cy="${y}" r="${dot}" vector-effect="non-scaling-stroke"/></g>`;};
+                const handles=selected?[[z.x_min,-z.y_max,'nw'],[z.x_max,-z.y_max,'ne'],[z.x_min,-z.y_min,'sw'],[z.x_max,-z.y_min,'se']].map(([x,y,name])=>corner(x,y,name)).join(''):'';
+                shapes+=`<g class="${cls}" style="--zc:${c}" data-map-zone="${id}"${by?` transform="rotate(${by})"`:''}>${occupied?`<rect class="zone-glow" x="${z.x_min}" y="${-z.y_max}" width="${w}" height="${h}" rx="${4*k}" vector-effect="non-scaling-stroke"/>`:''}<rect class="zone-shape" x="${z.x_min}" y="${-z.y_max}" width="${w}" height="${h}" rx="${4*k}" vector-effect="non-scaling-stroke"/>${handles}</g>`;
+                anchor={x:z.x_min,y:-z.y_max};width=w;height=h;
             }
-            const selected=Number(id)===this.selected,c=COLORS[id-1],dirty=this.dirty.has(Number(id)),occupied=!dirty&&this.state('binary_sensor',`software_zone_${id}_occupancy`)==='on'&&this.zoneLive(id);
-            const w=z.x_max-z.x_min,h=z.y_max-z.y_min;
-            const handles=selected?[[z.x_min,-z.y_max,'nw'],[z.x_max,-z.y_max,'ne'],[z.x_min,-z.y_min,'sw'],[z.x_max,-z.y_min,'se']].map(([x,y,corner])=>`<rect class="handle" data-handle="${corner}" x="${x-handle/2}" y="${y-handle/2}" width="${handle}" height="${handle}" rx="${1.5*scale}" fill="${c}" stroke="#10212a" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join(''):'';
-            const by=this.rotation-(z.rotation??0);
-            return `<g data-map-zone="${id}"${by?` transform="rotate(${by})"`:''}><rect class="zone-shape" x="${z.x_min}" y="${-z.y_max}" width="${w}" height="${h}" rx="${4*scale}" fill="${c}" fill-opacity="${occupied?.23:.11}" stroke="${c}" stroke-width="${selected?2:1.3}" ${dirty?'stroke-dasharray="5 4"':''} vector-effect="non-scaling-stroke"/><text x="${z.x_min+10*scale}" y="${-z.y_max+19*scale}" fill="${c}" font-size="${fs}" font-weight="650">${escapeHTML(z.name.length>18?z.name.slice(0,17)+'…':z.name)}</text><text x="${z.x_min+10*scale}" y="${-z.y_max+34*scale}" fill="${c}" opacity=".7" font-size="${fs*.77}">${(w/100).toFixed(1)} × ${(h/100).toFixed(1)} m${dirty?` · ${tr('unsaved')}`:''}</text>${handles}</g>`;
-        }).join('');
-        setHtml(this.shadowRoot.querySelector('#zones'),shapes);
-        setHtml(this.shadowRoot.querySelector('#sensor'),`<g><circle cx="0" cy="0" r="${17*scale}" fill="#162d36" stroke="#67e4b870" vector-effect="non-scaling-stroke"/><path d="M ${-6*scale} ${4*scale} L 0 ${-8*scale} L ${6*scale} ${4*scale} Z" fill="#67e4b8" transform="rotate(${this.rotation})"/><text x="${24*scale}" y="${4*scale}" fill="#91b4bd" font-size="${fs*.8}" letter-spacing="${scale}">FP400</text></g>`);
+            labels+=this.zoneLabel(id,z,cls,c,anchor,width,height,by,count,dirty,selected,k);
+        }
+        setHtml(this.shadowRoot.querySelector('#zones'),shapes+labels);
+        const ring=14*k,wedge=`M 0 ${-7*k} L ${-9*k} ${-25*k} A ${27*k} ${27*k} 0 0 1 ${9*k} ${-25*k} Z`;
+        setHtml(this.shadowRoot.querySelector('#sensor'),`<g class="sensor"><title>FP400</title><circle class="sensor-halo" cx="0" cy="0" r="${ring}"/><path class="sensor-wedge" d="${wedge}" transform="rotate(${this.rotation})"/><circle class="sensor-body" cx="0" cy="0" r="${5.5*k}" vector-effect="non-scaling-stroke"/><text class="sensor-name" x="${18*k}" y="${4*k}" font-size="${10*k}" letter-spacing="${.8*k}">FP400</text></g>`);
         this.renderAreas();
         this.renderRulers();
     }
-    // Saved cells, plus what Save will change: new cells as drawn, cells about to go faded.
+    // A zone's name on the map: a tag at its top-left corner, solid when someone is in it, with size and state when it matters.
+    zoneLabel(id,z,cls,c,anchor,width,height,by,count,dirty,selected,k){
+        const h=22*k,pad=8*k,font=12.5*k,occupied=cls.includes(' occ'),icon=occupied?16*k:0;
+        const tail=count>1?String(count):'',tailW=tail?this.measure(tail,12,700)*k+5*k:0;
+        // A tiny zone gets no name (its colour and the list say which it is), only the person tag while someone is in it.
+        // A narrow one lets its tag reach past its edge rather than cut the name to a letter or two (S2).
+        const tiny=width/k<40;if(tiny&&!occupied)return '';
+        const room=Math.max(140,width/k-12)*k-2*pad-icon-tailW;
+        let name=tiny?'':z.name||`Zone ${id}`;
+        if(this.measure(name)*k>room){while(name.length>1&&this.measure(`${name}…`)*k>room)name=name.slice(0,-1);name=`${name.trimEnd()}…`;}
+        const w=name?this.measure(name)*k+2*pad+icon+tailW:2*pad+icon+tailW-4*k;
+        // A turned zone gets its tag on the turned corner, still upright.
+        let x=anchor.x+6*k,y=anchor.y+6*k;
+        if(by){const a=-by*Math.PI/180,px=anchor.x,py=anchor.y,cx=px*Math.cos(a)+py*Math.sin(a),cy=-px*Math.sin(a)+py*Math.cos(a);x=cx+4*k;y=cy+4*k;}
+        const r=6*k,pill=`M${x+r} ${y}H${x+w-r}A${r} ${r} 0 0 1 ${x+w} ${y+r}V${y+h-r}A${r} ${r} 0 0 1 ${x+w-r} ${y+h}H${x+r}A${r} ${r} 0 0 1 ${x} ${y+h-r}V${y+r}A${r} ${r} 0 0 1 ${x+r} ${y}Z`;
+        const person=occupied?`<g transform="translate(${x+pad-2*k} ${y+4*k}) scale(${14*k/24})"><path class="pill-icon" d="M12 3.8a3.6 3.6 0 1 1 0 7.2a3.6 3.6 0 1 1 0-7.2M5 20.5v-.6a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v.6"/></g>`:'';
+        // Size and 'unsaved' only where they fit inside the zone, under its tag; the side panel always has them.
+        let meta=[...(selected&&!this.native?[`${((z.x_max-z.x_min)/100).toFixed(1)} × ${((z.y_max-z.y_min)/100).toFixed(1)} m`]:[]),...(dirty?[tr('unsaved')]:[])].join(' · ');
+        if(meta&&(this.measure(meta,11,500)+14>width/k||height/k<h/k+30))meta='';
+        return `<g class="${cls} zone-label" style="--zc:${c}" data-map-zone="${id}"><path class="pill" d="${pill}"/>${person}<text class="pill-text" x="${x+pad+icon}" y="${y+15.5*k}" font-size="${font}">${escapeHTML(name)}</text>${tail?`<text class="pill-count" x="${x+w-pad-tailW+5*k}" y="${y+15.5*k}" font-size="${12*k}">${tail}</text>`:''}${meta?`<text class="zone-meta" x="${x+2*k}" y="${y+h+15*k}" font-size="${11*k}" stroke-width="${3*k}">${escapeHTML(meta)}</text>`:''}</g>`;
+    }
+    // Hatching sized in screen pixels: quiet while you look at zones, stronger while you edit areas.
+    areaDefs(k){
+        const editing=this.mode==='areas',u=this.uid,light=Boolean(this.shadowRoot.querySelector('ha-card')?.classList?.contains('light')),key=`${Math.round(k*50)} ${editing} ${light}`;if(key===this.patternKey)return;this.patternKey=key;
+        const hatch=(id,color,angle,bg,line,gap)=>`<pattern id="${u}-${id}" width="${gap*k}" height="${gap*k}" patternUnits="userSpaceOnUse" patternTransform="rotate(${angle})"><rect width="${gap*k}" height="${gap*k}" fill="${color}" fill-opacity="${bg}"/><rect x="0" y="0" width="${1.4*k}" height="${gap*k}" fill="${color}" fill-opacity="${line}"/></pattern>`;
+        setHtml(this.shadowRoot.querySelector('#dyn-defs'),
+            hatch('interference',AREAS.interference.color,45,editing?.12:.05,editing?.7:.3,editing?6:9)+
+            hatch('entry_exit',light?'#c28a00':AREAS.entry_exit.color,-45,editing?.16:.12,editing?.75:light?.6:.4,editing?6:9)+
+            hatch('edge',AREAS.edge.color,45,editing?.2:0,editing?.4:0,7));
+    }
+    // Saved cells, plus what Save will change: new cells as drawn, cells about to go faded. Each type is one shape with
+    // an outline around it; the cells themselves stay as rectangles underneath, so each one can be found and counted.
     renderAreas(){
-        let cells='';
+        const k=this.k??this.px();this.areaDefs(k);
+        const editing=this.mode==='areas';let fills='',cells='';
         for(const type of Object.keys(AREAS).reverse()){
             const saved=maskBits(this.areaMask(type))??new Set(),draft=this.draftBits(type);
+            const fill=type==='edge'&&!editing?'':` fill="url(#${this.uid}-${type})"`;
             for(const bit of new Set([...saved,...draft])){
-                const c=cellOf(bit,this.gridY0);
-                cells+=`<rect class="area-cell${!draft.has(bit)?' gone':saved.has(bit)?'':' new'}" data-type="${type}" x="${c.x_min}" y="${-c.y_max}" width="50" height="50" fill="url(#${this.uid}-${type})" stroke="${AREAS[type].color}55" stroke-width=".7" vector-effect="non-scaling-stroke"/>`;
+                const c=cellOf(bit,this.gridY0),gone=!draft.has(bit);
+                cells+=gone?`<rect class="area-cell area-fill gone ${type}" data-type="${type}" x="${c.x_min}" y="${-c.y_max}" width="50" height="50"${fill}/>`
+                    :`<rect class="area-cell${saved.has(bit)?'':' new'}" data-type="${type}" x="${c.x_min}" y="${-c.y_max}" width="50" height="50"/>`;
+            }
+            if(draft.size){
+                if(type==='edge')fills+=`<path class="area-fill edge veil" d="${cellsPath(draft,this.gridY0)}"/>`;
+                fills+=`<path class="area-fill ${type}" d="${cellsPath(draft,this.gridY0)}"${type==='edge'&&!editing?' fill="none"':fill}/><path class="area-outline ${type}" d="${outlinePath(draft,this.gridY0)}" vector-effect="non-scaling-stroke"/>`;
             }
         }
-        setHtml(this.shadowRoot.querySelector('#areas'),cells);
-        const rect=(r,type,op,attrs,preview,by=0)=>`<rect ${attrs}${by?` transform="rotate(${by})"`:''} x="${r.x_min}" y="${-r.y_max}" width="${r.x_max-r.x_min}" height="${r.y_max-r.y_min}" fill="${!preview?'transparent':op==='remove'?'#0b151c':`url(#${this.uid}-${type})`}" fill-opacity="${preview?.6:1}" stroke="${op==='remove'?'#eef5f6':AREAS[type].color}" stroke-width="1.6" stroke-dasharray="${op==='remove'?'3 4':'6 4'}" vector-effect="non-scaling-stroke"/>`;
+        setHtml(this.shadowRoot.querySelector('#areas'),fills+cells);
+        const rect=(r,type,op,attrs,preview,by=0)=>`<rect ${attrs}${by?` transform="rotate(${by})"`:''} x="${r.x_min}" y="${-r.y_max}" width="${r.x_max-r.x_min}" height="${r.y_max-r.y_min}" rx="${2*k}" fill="${!preview?'transparent':op==='remove'?'var(--map-bg)':`url(#${this.uid}-${type})`}" fill-opacity="${preview?.75:1}" stroke="${op==='remove'?'currentColor':AREAS[type].color}" stroke-width="1.6" stroke-dasharray="${op==='remove'?'3 4':'6 4'}" vector-effect="non-scaling-stroke"/>`;
         let html=this.pendingAreas.map((o,i)=>rect(o.rect,o.type,o.op,`class="area-pending ${o.op}" data-pending="${i}" data-type="${o.type}"`,false,this.rotation-(o.rotation??0))).join('');
-        if(this.drag?.kind==='area-draw'&&this.drag.rect)html+=rect(this.drag.rect,this.areaType,this.areaTool,'class="area-preview"',true);
+        if(this.drag?.kind==='area-draw'&&this.drag.rect)html+=rect(this.drag.rect,this.areaType,this.areaTool,`class="area-preview ${this.areaTool==='remove'?'remove':''}"`,true);
         setHtml(this.shadowRoot.querySelector('#pending-areas'),html);
     }
+    // Whole metres along the bottom and left edge, inside the map, out of the way of the floating buttons.
     renderRulers(){
         // The SVG keeps its aspect ratio, so map through the real screen transform, not the viewBox.
         const m=this.svg.getScreenCTM(),r=this.svg.getBoundingClientRect();if(!m||!r.width||!r.height)return;
-        const ticks=(from,to,pos,side)=>{
+        const perMetre=m.a*100,step=perMetre>=40?100:perMetre>=18?200:500;
+        const top=this.shadowRoot.querySelector('.map-top')?.getBoundingClientRect(),zoom=this.shadowRoot.querySelector('.map-zoom')?.getBoundingClientRect();
+        const yFrom=(top&&top.height?top.bottom-r.top:0)+10,xTo=(zoom&&zoom.width?zoom.left-r.left:r.width)-18;
+        const ticks=(from,to,pos,side,min,max)=>{
             let html='';
-            for(let w=Math.ceil(from/50)*50;w<=to;w+=50){const major=w%100===0;html+=`<div class="tick${major?'':' minor'}" style="${side}:${pos(w).toFixed(1)}px">${major?(Math.abs(w)<1?'0':w/100):''}</div>`;}
+            for(let w=Math.ceil(from/step)*step;w<=to;w+=step){const p=pos(w);if(p<min||p>max)continue;html+=`<div class="tick" style="${side}:${p.toFixed(1)}px">${Math.abs(w)<1?'0':w/100}</div>`;}
             return html;
         };
-        setHtml(this.shadowRoot.querySelector('#ruler-y'),ticks((m.f-r.bottom)/m.d,(m.f-r.top)/m.d,y=>m.f-m.d*y-r.top,'top'));
-        setHtml(this.shadowRoot.querySelector('#ruler-x'),ticks((r.left-m.e)/m.a,(r.right-m.e)/m.a,x=>m.a*x+m.e-r.left,'left'));
+        setHtml(this.shadowRoot.querySelector('#ruler-y'),ticks((m.f-r.bottom)/m.d,(m.f-r.top)/m.d,y=>m.f-m.d*y-r.top,'top',yFrom,r.height-34));
+        setHtml(this.shadowRoot.querySelector('#ruler-x'),ticks((r.left-m.e)/m.a,(r.right-m.e)/m.a,x=>m.a*x+m.e-r.left,'left',34,xTo));
     }
     renderLive(){
         if(!this.mounted)return;
@@ -828,19 +1332,20 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const help=this.liveTrackingHelp(),helpEl=this.shadowRoot.querySelector('#tracking-help');
         if(helpEl){helpEl.hidden=!help;if(help)helpEl.textContent=help;}
         const held=!fresh&&this.trackingValue('tracking_status')==='held';
-        live.classList.toggle('fresh',fresh);live.querySelector('span').textContent=help?tr('Live dots need admin or sensors'):fresh?trn(targets.length,'Live · {n} target','Live · {n} targets'):held?tr('Positions paused'):tr('Positions unavailable');
+        live.classList.toggle('fresh',fresh);live.classList.toggle('problem',!fresh&&!held&&!help);live.querySelector('span').textContent=help?tr('Live dots need admin or sensors'):fresh?trn(targets.length,'Live · {n} target','Live · {n} targets'):held?tr('Positions paused'):tr('Positions unavailable');
         live.title=help??(fresh?'':held?tr('No new positions: nobody is moving, or the sensor paused them. Zones keep their last state while the sensor still detects someone, and empty when it detects nobody.')
             :tr('No position reports from the sensor in the last 30 seconds. Check that the FP400 is online in Zigbee2MQTT. If this lasts, set Mounted on and Wall position in Settings.'));
-        const scale=this.view.width/700,seen=targets.find(t=>t.id===this.target);
+        const k=this.px(),seen=targets.find(t=>t.id===this.target);
         if(seen)this.targetAt={x:seen.x,y:seen.y};
-        // A still dot is a ring, what is not a person is amber and named, and a dot that zones ignore fades.
+        // A still dot is a ring, what is not a person is amber and named, and a dot that zones ignore fades. Numbers show on
+        // hover and for the selected dot.
         let html=targets.map(t=>{
             const sel=t.id===this.target,v=turn(t,-this.rotation),kind=KINDS[t.type],thing=kind&&!['person','child'].includes(t.type),color=thing?'#ffb74d':'#f6fbff',still=t.moving===false;
             const about=[...(t.moving===undefined?[]:[still?tr('still'):tr('moving')]),...(kind?[tr(kind[0])]:[]),...(t.ignored?[tr('zones ignore it')]:[])];
-            return `<g class="target" data-target="${t.id}"${t.ignored?' opacity=".45"':''}>${about.length?`<title>${tr('Dot {n}',{n:t.id+1})} · ${about.join(' · ')}</title>`:''}<circle class="hit" cx="${v.x}" cy="${-v.y}" r="${15*scale}" fill="${sel?'#ff6b7830':'#ffffff12'}"${sel?' stroke="#ff9aa5" stroke-width="1.5" vector-effect="non-scaling-stroke"':''}/><circle cx="${v.x}" cy="${-v.y}" r="${6*scale}" fill="${still?'#101d27':color}" stroke="${still?color:'#142731'}" stroke-width="2" vector-effect="non-scaling-stroke"/><text x="${v.x+11*scale}" y="${-v.y-11*scale}" fill="${thing?color:'#fff'}" font-size="${10*scale}">${t.id+1}${thing?` · ${tr(kind[0])}`:''}</text></g>`;
+            return `<g class="target${still?' still':''}${thing?' thing':''}${sel?' sel':''}" data-target="${t.id}"${t.ignored?' opacity=".45"':''}>${about.length?`<title>${tr('Dot {n}',{n:t.id+1})} · ${about.join(' · ')}</title>`:''}<circle class="hit" cx="${v.x}" cy="${-v.y}" r="${(this.coarse?22:16)*k}" fill="transparent"/><circle class="dot" cx="${v.x}" cy="${-v.y}" r="${6*k}" fill="${still?'#101d27':color}" stroke="${still?color:'#142731'}" stroke-width="2" vector-effect="non-scaling-stroke"/>${sel?`<circle class="sel-pulse" cx="${v.x}" cy="${-v.y}" r="${11*k}" vector-effect="non-scaling-stroke"/><circle class="sel-ring" cx="${v.x}" cy="${-v.y}" r="${11*k}" vector-effect="non-scaling-stroke"/>`:''}<text class="tlabel" x="${v.x+10*k}" y="${-v.y-9*k}" fill="${thing?color:'#fff'}" font-size="${11*k}" stroke-width="${3*k}"><tspan class="num">${t.id+1}${thing?' · ':''}</tspan>${thing?`<tspan>${tr(kind[0])}</tspan>`:''}</text></g>`;
         }).join('');
         // Where the selected target was last seen, so a flickering ghost can still be dealt with.
-        if(this.target!==null&&!seen&&this.targetAt){const a=turn(this.targetAt,-this.rotation);html+=`<g class="target lost"><circle cx="${a.x}" cy="${-a.y}" r="${15*scale}" fill="none" stroke="#ff9aa5" stroke-width="1.2" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/><text x="${a.x+11*scale}" y="${-a.y-11*scale}" fill="#ff9aa5" font-size="${10*scale}">${this.target+1}</text></g>`;}
+        if(this.target!==null&&!seen&&this.targetAt){const a=turn(this.targetAt,-this.rotation);html+=`<g class="target lost"><circle cx="${a.x}" cy="${-a.y}" r="${11*k}" vector-effect="non-scaling-stroke"/><text x="${a.x+14*k}" y="${-a.y-10*k}" font-size="${11*k}">${this.target+1}</text></g>`;}
         setHtml(this.shadowRoot.querySelector('#targets'),html);
         // Zones that never arrive must not look deleted: after a while, say why they are missing.
         if(!this.firstFit&&this.startedAt&&Date.now()-this.startedAt>this.loadingGrace){
@@ -864,39 +1369,53 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const count=Number(this.state('sensor',this.zoneKey(id,'count'))),activity=this.native?null:this.state('sensor',`software_zone_${id}_activity`);
             const people=count>0?` · ${trn(count,'{n} person','{n} people')}${['moving','still'].includes(activity)?`, ${tr(activity)}`:''}`:'';
             const status=this.native?this.nativeStatus(id):null;
-            rows.push({id,name:z==='unmanaged'||removed==='unmanaged'?`Zone ${id}`:(z||removed).name,z,dot:!dirty&&fresh&&on,status:removed?tr('Will be removed'):dirty?tr('Unsaved changes'):status==='pending'?tr('Saving…'):status==='error'?tr('Write failed'):z==='unmanaged'?`${tr('Shape unknown')}${fresh?on?` · ${tr('Occupied')}${people}`:` · ${tr('Empty')}`:''}`:!fresh?this.native?tr('Waiting for sensor'):tr('Waiting for positions'):on?`${tr('Occupied')}${people}`:tr('Empty')});
+            rows.push({id,name:z==='unmanaged'||removed==='unmanaged'?`Zone ${id}`:(z||removed).name,z,dot:!dirty&&fresh&&on,count:count>1?String(count):'',status:removed?tr('Will be removed'):dirty?tr('Unsaved changes'):status==='pending'?tr('Saving…'):status==='error'?tr('Write failed'):z==='unmanaged'?`${tr('Shape unknown')}${fresh?on?` · ${tr('Occupied')}${people}`:` · ${tr('Empty')}`:''}`:!fresh?this.native?tr('Waiting for sensor'):tr('Waiting for positions'):on?`${tr('Occupied')}${people}`:tr('Empty')});
         }
         // Rows are rebuilt only when names or selection change; live status updates in place, so clicks are never lost.
         const list=this.shadowRoot.querySelector('#zone-list');
-        const empty=!this.zonesKnown?`<div class="empty">${escapeHTML(this.lastProblem??tr('Loading your saved zones…'))}</div>`:`<div class="empty">${tr('Your room is a blank canvas.<br>Choose <b>Draw zone</b> to add your first area.')}</div>`;
-        setHtml(list,rows.map(r=>`<button class="zone-row ${r.id===this.selected?'selected':''}" style="--zone-color:${COLORS[r.id-1]}" data-zone="${r.id}" ${this.saving?'disabled':''}><span class="swatch"></span><span class="zone-info"><strong>${escapeHTML(r.name)}</strong><small></small></span><span class="dot"></span></button>`).join('')||empty);
-        for(const r of rows){const row=list.querySelector(`[data-zone="${r.id}"]`),small=row.querySelector('small');if(small.textContent!==r.status)small.textContent=r.status;row.querySelector('.dot').hidden=!r.dot;}
+        const empty=!this.zonesKnown?this.lastProblem?`<div class="empty problem">${escapeHTML(this.lastProblem)}</div>`:`<div class="skeleton"></div><div class="skeleton"></div><p class="small-note">${tr('Loading your saved zones…')}</p>`
+            :`<div class="empty">${tr('Your room is a blank canvas.<br>Choose <b>Draw zone</b> to add your first area.')}</div>`;
+        setHtml(list,rows.map(r=>`<button class="zone-row ${r.id===this.selected?'selected':''}" style="--zone-color:${COLORS[r.id-1]}" data-zone="${r.id}" ${this.saving?'disabled':''}><span class="swatch"></span><span class="zone-info"><strong>${escapeHTML(r.name)}</strong><small></small></span><span class="occ" hidden>${icon('person',14)}<b></b></span></button>`).join('')||empty);
+        for(const r of rows){
+            const row=list.querySelector(`[data-zone="${r.id}"]`),small=row.querySelector('small'),occ=row.querySelector('.occ'),n=occ.querySelector('b');
+            if(small.textContent!==r.status){small.textContent=r.status;small.title=r.status;}occ.hidden=!r.dot;if(n.textContent!==r.count)n.textContent=r.count;
+        }
         this.shadowRoot.querySelector('#zone-count').textContent=`${rows.filter(r=>r.z).length} / 8`;
     }
+    // A form field: the label, and the unit inside the box (from "Width · m").
+    field(label,input){const [text,unit]=label.split(' · ');return `<label class="field"><span class="field-label">${text}</span><span class="input-wrap">${input}${unit?`<i class="suffix">${unit}</i>`:''}</span></label>`;}
     renderInspector(){
         if(!this.mounted)return;
         const el=this.shadowRoot.querySelector('#inspector');
+        this.shadowRoot.querySelector('.sidebar')?.classList?.toggle('has-target',this.target!==null&&this.mode!=='areas');
         if(this.native&&this.mode!=='areas'&&this.target===null){this.renderNativeInspector(el);return;}
         if(this.mode==='areas'){setHtml(el,this.areasPanel());return;}
         if(this.target!==null){setHtml(el,this.targetPanel());return;}
         const z=this.drafts[this.selected];
-        const input=(label,key,value,type='number',extra='')=>`<label class="field">${label}<input data-field="${key}" data-for="${this.selected}" type="${type}" value="${escapeHTML(value)}" ${extra} ${this.saving?'disabled':''}/></label>`;
-        setHtml(el,!z?`<h2 class="section-title">${tr('ZONE DETAILS')}</h2><div class="empty">${this.selected&&this.dirty.has(this.selected)?tr('This zone will be removed when you save.'):tr('Select a zone to adjust its size, position and empty delay.')}</div><p class="small-note">${tr('Draw up to eight rectangles. Drag a zone to move it; drag a corner to resize it. Click a dot to see a target.')}</p>${this.areasSummary()}`
-            :`<h2 class="section-title">${tr('ZONE DETAILS')} <span class="count-pill">${this.selected}</span></h2>${input(tr('Name'),'name',z.name,'text','maxlength="32"')}<div class="fields">${input(tr('Width · m'),'width',((z.x_max-z.x_min)/100).toFixed(2),'number','min="0.1" max="8" step="0.1"')}${input(tr('Depth · m'),'depth',((z.y_max-z.y_min)/100).toFixed(2),'number','min="0.1" max="10" step="0.1"')}${input(tr('Centre X · m'),'x',((z.x_min+z.x_max)/200).toFixed(2),'number','step="0.1"')}${input(tr('Centre Y · m'),'y',((z.y_min+z.y_max)/200).toFixed(2),'number','step="0.1"')}</div>${input(tr('Empty delay · seconds'),'absence_timeout',z.absence_timeout,'number','min="0" max="300" step="1"')}<p class="small-note">${tr('Wait this long after a target leaves before marking the zone empty.')}</p><button class="btn danger" data-action="delete" ${this.saving?'disabled':''}>${tr('Delete zone')}</button>${this.areasSummary()}`);
+        const input=(label,key,value,type='number',extra='')=>this.field(label,`<input data-field="${key}" data-for="${this.selected}" type="${type}" value="${escapeHTML(value)}" ${extra} ${this.saving?'disabled':''}/>`);
+        this.geoOpen??=!this.narrow();
+        if(!z){const any=Object.values(this.drafts).some(Boolean);setHtml(el,this.selected&&this.dirty.has(this.selected)?`<div class="empty">${tr('This zone will be removed when you save.')}</div>`:`${any?`<p class="small-note">${tr('Select a zone to adjust its size, position and empty delay.')}</p>`:''}${this.areasSummary()}`);return;}
+        const size=`${((z.x_max-z.x_min)/100).toFixed(1)} × ${((z.y_max-z.y_min)/100).toFixed(1)} m`;
+        // Delete sits by the title, so it stays in view above the save bar (S7).
+        setHtml(el,`<div class="inspector-head"><h2 class="section-title"><span class="cap">${tr('ZONE DETAILS')}</span></h2><button class="btn text danger" data-action="delete" ${this.saving?'disabled':''}>${icon('trash')}<span>${tr('Delete zone')}</span></button></div>${input(tr('Name'),'name',z.name,'text','maxlength="32"')}${input(tr('Empty delay · seconds'),'absence_timeout',z.absence_timeout,'number','min="0" max="300" step="1"')}<p class="small-note">${tr('Wait this long after a target leaves before marking the zone empty.')}</p>`+
+            `<details class="geo"${this.geoOpen?' open':''}><summary>${tr('Size and position')}<span class="geo-sum">${size}</span>${icon('chevron',16)}</summary><div class="fields">${input(tr('Width · m'),'width',((z.x_max-z.x_min)/100).toFixed(2),'number','min="0.1" max="8" step="0.1"')}${input(tr('Depth · m'),'depth',((z.y_max-z.y_min)/100).toFixed(2),'number','min="0.1" max="10" step="0.1"')}${input(tr('Centre X · m'),'x',((z.x_min+z.x_max)/200).toFixed(2),'number','step="0.1"')}${input(tr('Centre Y · m'),'y',((z.y_min+z.y_max)/200).toFixed(2),'number','step="0.1"')}</div></details>`);
     }
     renderNativeInspector(el){
         const id=this.selected,z=this.drafts[id],overwrite=this.nativeOverwrite(id);
         const disabled=this.saving||!this.nativeEditable(id),off=disabled?'disabled':'',unknown=z==='unmanaged';
-        const input=(label,key,value,type='number',extra='')=>`<label class="field">${label}<input data-field="${key}" data-for="${id}" type="${type}" value="${escapeHTML(value)}" ${extra} ${off}/></label>`;
+        const input=(label,key,value,type='number',extra='')=>this.field(label,`<input data-field="${key}" data-for="${id}" type="${type}" value="${escapeHTML(value)}" ${extra} ${off}/>`);
         const error=this.state('sensor',`native_zone_${id}_error`);
         const timeoutId=this.entity('number',`zone_${id}_absence_timeout`),timeout=this._hass?.states?.[timeoutId],ready=this.nativeTimeoutReady(id);
         // Bed zones need converter 0.7+ (older ones drop the type, so Save would never be confirmed); people_only came with it.
-        const timeoutField=`<label class="field">${tr('Empty delay · seconds')}<input data-setting="${timeoutId}" data-native-timeout="${id}" type="number" min="0" max="${timeout?.attributes?.max??300}" step="1" value="${ready?escapeHTML(timeout.state):''}" ${ready&&!this.busy[timeoutId]?'':'disabled'}/></label><p class="small-note">${ready?tr('Applies immediately to this sensor zone.'):tr('Available after this zone is saved and the sensor is ready.')}</p>`;
-        setHtml(el,`<h2 class="section-title">${tr('SENSOR ZONE')} ${id?`<span class="count-pill">${id}</span>`:''}</h2>`+
-            (z?`${unknown?`<p class="small-note">${tr('The sensor geometry for this slot is not confirmed. Paint a replacement only if you intend to write this slot.')}</p>`:`${input(tr('Name'),'name',z.name,'text','maxlength="32"')}${this.state('switch','people_only')===undefined?'':`<p class="small-note"><label><input type="checkbox" data-field="bed" data-for="${id}" ${z.type==='bed'?'checked':''} ${off}/> ${tr('Bed zone')}</label><br>${tr('Newer sensor firmware (0062 and later) watches a bed more closely for someone asleep.')}</p>`}${timeoutField}<p class="small-note">${trn(maskBits(z.mask_hex).size,'{n} cell · 0.5 m grid.','{n} cells · 0.5 m grid.')}</p>`}<div class="segmented"><button class="btn" data-action="native-paint" data-tool="add" ${off}>${tr('Paint')}</button><button class="btn" data-action="native-paint" data-tool="remove" ${unknown?'disabled':off}>${tr('Erase')}</button></div><button class="btn danger" data-action="delete" ${off}>${tr('Delete zone')}</button>`
-            :`<p class="small-note">${id&&this.dirty.has(id)?tr('This zone will be removed when you save.'):tr('Draw a sensor zone, or select one to paint or erase 0.5 m cells. Software zones stay separate.')}</p>`)+
-            (overwrite?`<label class="small-note"><input type="checkbox" data-overwrite="${id}" ${this.overwriteNative.has(id)?'checked':''} ${this.saving?'disabled':''}/> ${tr('I confirm writing or deleting sensor zone {id}.',{id})}</label>`:'')+
-            (this.nativeStatus(id)==='error'&&error?`<p class="message error">${escapeHTML(error)}</p>`:'')+this.areasSummary());
+        const timeoutField=`${this.field(tr('Empty delay · seconds'),`<input data-setting="${timeoutId}" data-native-timeout="${id}" type="number" min="0" max="${timeout?.attributes?.max??300}" step="1" value="${ready?escapeHTML(timeout.state):''}" ${ready&&!this.busy[timeoutId]?'':'disabled'}/>`)}<p class="small-note">${ready?tr('Applies immediately to this sensor zone.'):tr('Available after this zone is saved and the sensor is ready.')}</p>`;
+        const tool=(name,label,glyph,ok)=>`<button class="btn${this.mode==='native-paint'&&this.nativeTool===name?' active':''}" data-action="native-paint" data-tool="${name}" ${ok}>${icon(glyph)}<span>${label}</span></button>`;
+        // The overwrite confirmation comes before the buttons it unlocks (S5); Delete sits by the title (S7).
+        const confirm=overwrite?`<label class="confirm"><input type="checkbox" data-overwrite="${id}" ${this.overwriteNative.has(id)?'checked':''} ${this.saving?'disabled':''}/><span>${tr('I confirm writing or deleting sensor zone {id}.',{id})}</span></label>`:'';
+        const del=z?`<button class="btn text danger" data-action="delete" ${off}>${icon('trash')}<span>${tr('Delete zone')}</span></button>`:'';
+        setHtml(el,(id?`<div class="inspector-head"><h2 class="section-title"><span class="cap">${tr('SENSOR ZONE')}</span></h2>${del}</div>`:'')+
+            (z?`${unknown?`<p class="small-note">${tr('The sensor geometry for this slot is not confirmed. Paint a replacement only if you intend to write this slot.')}</p>`:`${input(tr('Name'),'name',z.name,'text','maxlength="32"')}${this.state('switch','people_only')===undefined?'':`<label class="toggle-row"><span>${icon('bed')}${tr('Bed zone')}</span><input type="checkbox" role="switch" data-field="bed" data-for="${id}" ${z.type==='bed'?'checked':''} ${off}/><span class="small-note">${tr('Newer sensor firmware (0062 and later) watches a bed more closely for someone asleep.')}</span></label>`}${timeoutField}<p class="small-note">${trn(maskBits(z.mask_hex).size,'{n} cell · 0.5 m grid.','{n} cells · 0.5 m grid.')}</p>`}${confirm}<div class="segmented">${tool('add',tr('Paint'),'brush',off)}${tool('remove',tr('Erase'),'eraser',unknown?'disabled':off)}</div>`
+            :`<p class="small-note">${id&&this.dirty.has(id)?tr('This zone will be removed when you save.'):tr('Draw a sensor zone, or select one to paint or erase 0.5 m cells. Software zones stay separate.')}</p>${confirm}`)+
+            (this.nativeStatus(id)==='error'&&error?`<p class="error-note">${escapeHTML(error)}</p>`:'')+(z?'':this.areasSummary()));
     }
     areasPanel(){
         const types=Object.entries(AREAS).map(([type,a])=>{
@@ -906,39 +1425,44 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             return `<button class="area-type${type===this.areaType?' selected':''}" data-action="area-type" data-type="${type}" style="--area-color:${a.color}" ${ready&&!this.saving?'':'disabled'}><span class="swatch"></span><span class="zone-info"><strong>${tr(a.label)}</strong><small>${status}</small></span></button>`;
         }).join('');
         const a=AREAS[this.areaType],clearing=this.pendingClears.has(this.areaType),cells=maskBits(this.areaMask(this.areaType))?.size??0,canErase=this.available('text',`${this.areaType}_zone_remove`);
-        const tool=(name,label,ok=true)=>`<button class="btn${this.areaTool===name?' active':''}" data-action="area-tool" data-tool="${name}" ${ok&&!this.saving?'':'disabled'}>${label}</button>`;
-        return `<h2 class="section-title">${tr('AREAS')}</h2><div class="area-types">${types}</div><p class="small-note">${tr(a.hint)}</p><div class="segmented">${tool('add',tr('Paint'))}${tool('remove',tr('Erase'),canErase)}</div><p class="small-note">${tr('Drag on the map in 0.5 m cells. Click a dashed shape to undo it. Nothing changes until you save.')}</p><button class="btn danger" data-action="clear-area" ${this.saving||(!cells&&!clearing)?'disabled':''}>${clearing?tr('Undo clear'):tr('Clear all {area} cells',{area:tr(a.name)})}</button>`;
+        const tool=(name,label,glyph,ok=true)=>`<button class="btn${this.areaTool===name?' active':''}" data-action="area-tool" data-tool="${name}" ${ok&&!this.saving?'':'disabled'}>${icon(glyph)}<span>${label}</span></button>`;
+        return `<h2 class="section-title"><span class="cap">${tr('AREAS')}</span></h2><div class="area-types">${types}</div><p class="small-note area-hint">${tr(a.hint)}</p><div class="segmented">${tool('add',tr('Paint'),'brush')}${tool('remove',tr('Erase'),'eraser',canErase)}</div><p class="small-note">${tr('Drag on the map in 0.5 m cells. Click a dashed shape to undo it. Nothing changes until you save.')}</p><button class="btn text danger" data-action="clear-area" ${this.saving||(!cells&&!clearing)?'disabled':''}>${clearing?icon('refresh'):icon('trash')}<span>${clearing?tr('Undo clear'):tr('Clear all {area} cells',{area:tr(a.name)})}</span></button>`;
     }
     areasSummary(){
         if(!Object.keys(AREAS).some(t=>this.areaReady(t)))return '';
         const chips=Object.entries(AREAS).map(([type,a])=>{const n=this.draftBits(type).size;return n?`<span class="area-chip" style="--area-color:${a.color}"><i></i>${tr(a.label)} · ${n}</span>`:'';}).join('');
-        return `<div class="area-panel"><h2 class="section-title">${tr('AREAS')}</h2>${chips?`<div class="area-chips">${chips}</div>`:''}<p class="small-note">${chips?'':`${tr('None yet.')} `}${tr('Use <b>Areas</b> to mark fake-target spots, doorways and space outside the room.')}</p></div>`;
+        return `<div class="area-panel"><h2 class="section-title"><span class="cap">${tr('AREAS')}</span></h2>${chips?`<div class="area-chips">${chips}</div>`:''}<p class="small-note">${chips?'':`${tr('None yet.')} `}${tr('Use <b>Areas</b> to mark fake-target spots, doorways and space outside the room.')}</p></div>`;
     }
     targetPanel(){
         const id=this.target,seen=this.fresh()?this.targets().find(t=>t.id===id):undefined,off=this.saving?'disabled':'';
         // What the sensor knows about the dot (converter 0.7+), in plain words.
         const about=seen?[seen.moving===undefined?'':seen.moving?tr('Moving right now.'):tr('Still right now.'),KINDS[seen.type]?.[1]?tr(KINDS[seen.type][1]):'',seen.ignored?tr('Zones ignore it.'):''].filter(Boolean).join(' '):'';
-        return `<h2 class="section-title">${tr('TARGET')} <span class="count-pill">${id+1}</span></h2><p class="small-note">${seen?tr('The sensor sees something here right now.'):tr('The sensor does not see this target right now.')}${about?` ${about}`:''} ${tr('Not a person? Make the sensor forget it. If it keeps coming back in the same spot, ignore that spot.')}</p><button class="btn" data-action="forget-target" ${this.forgetting!==null||!this.available('text','remove_target')?'disabled':off}>${this.forgetting!==null?tr('Forgetting…'):tr('Forget this target')}</button><button class="btn" data-action="ignore-target" ${this.targetAt&&this.areaReady('interference')?off:'disabled'}>${tr('Ignore this spot')}</button><button class="btn subtle" data-action="close-target">${tr('Done')}</button>`;
+        return `<div class="target-card"><h2 class="section-title"><span><span class="cap">${tr('TARGET')}</span> ${id+1}</span></h2><p class="small-note">${seen?tr('The sensor sees something here right now.'):tr('The sensor does not see this target right now.')}${about?` ${about}`:''} ${tr('Not a person? Make the sensor forget it. If it keeps coming back in the same spot, ignore that spot.')}</p><div class="target-actions"><button class="btn tonal" data-action="forget-target" ${this.forgetting!==null||!this.available('text','remove_target')?'disabled':off}>${this.forgetting!==null?icon('spinner'):icon('forget')}<span>${this.forgetting!==null?tr('Forgetting…'):tr('Forget this target')}</span></button><button class="btn" data-action="ignore-target" ${this.targetAt&&this.areaReady('interference')?off:'disabled'}${this.areaReady('interference')?'':` title="${tr('Area controls are missing. Update the FP400 converter in Zigbee2MQTT.')}"`}>${icon('ban')}<span>${tr('Ignore this spot')}</span></button><button class="btn text" data-action="close-target">${tr('Done')}</button></div></div>`;
     }
     renderSettings(){
         if(!this.mounted||this.panel!=='settings')return;
-        const groups=SETTINGS.map(([title,items])=>{const rows=items.map(item=>this.settingRow(...item)).join('');return rows?`<h2 class="section-title">${tr(title).toLocaleUpperCase(language)}</h2>${rows}`:'';}).join('');
+        const groups=SETTINGS.map(([title,items])=>{const rows=items.map(item=>this.settingRow(...item)).join('');return rows?`<div class="set-block"><h3 class="group-title"><span class="cap">${tr(title).toLocaleUpperCase(language)}</span></h3><div class="set-group">${rows}</div></div>`:'';}).join('');
         const learned=Date.parse(this.trackingValue('learning_result_time')),room=[];
-        if(this.available('button','spatial_learning'))room.push(`<button class="btn" data-action="learn">${this.learnArmed?tr('Room empty? Press again to start'):tr('Learn the empty room')}</button><p class="small-note">${tr('Teaches the sensor what your empty room looks like.')} ${Number.isFinite(learned)?tr('Last done {time}.',{time:new Date(learned).toLocaleString()}):''}</p>`);
-        if(this.available('button','refresh_configuration'))room.push(`<button class="btn" data-action="refresh">${tr('Read settings from the sensor')}</button>`);
-        setHtml(this.shadowRoot.querySelector('#settings'),`<div class="settings-head"><h2 class="section-title">${tr('SENSOR SETTINGS')}</h2><button class="btn icon" data-action="settings" aria-label="${tr('Close settings')}">✕</button></div>${groups||`<div class="empty">${tr('No settings found. Update the FP400 converter in Zigbee2MQTT.')}</div>`}${room.length?`<h2 class="section-title">${tr('ROOM')}</h2>${room.join('')}`:''}<p class="small-note">${tr('Changes apply right away.')}</p>`);
+        if(this.available('button','spatial_learning'))room.push(`<button class="btn ${this.learnArmed?'primary':'tonal'} wide" data-action="learn">${icon('learn')}<span>${this.learnArmed?tr('Room empty? Press again to start'):tr('Learn the empty room')}</span></button><p class="small-note">${tr('Teaches the sensor what your empty room looks like.')} ${Number.isFinite(learned)?tr('Last done {time}.',{time:new Date(learned).toLocaleString()}):''}</p>`);
+        if(this.available('button','refresh_configuration'))room.push(`<button class="btn wide" data-action="refresh">${icon('refresh')}<span>${tr('Read settings from the sensor')}</span></button><p class="small-note">${tr('Use this when the settings or areas here do not match the sensor, for example after a change in the Aqara app.')}</p>`);
+        setHtml(this.shadowRoot.querySelector('#settings'),`<div class="settings-head"><button class="icon-btn" data-action="settings" aria-label="${tr('Close settings')}" title="${tr('Close settings')}">${icon('back',22)}</button><div><h2 class="section-title"><span class="cap">${tr('SENSOR SETTINGS')}</span></h2><p class="small-note">${tr('Changes apply right away.')}</p></div></div>${groups||`<div class="empty">${tr('No settings found. Update the FP400 converter in Zigbee2MQTT.')}</div>`}${room.length?`<div class="set-block"><h3 class="group-title"><span class="cap">${tr('ROOM')}</span></h3><div class="set-group room">${room.join('')}</div></div>`:''}`);
     }
     settingRow(domain,key,label,extra){
         const id=this.entity(domain,key),s=this._hass?.states?.[id];if(!s)return '';
         label=escapeHTML(tr(label));
-        const attrs=`data-setting="${id}" aria-label="${label}" ${s.state==='unavailable'||this.busy[id]?'disabled':''}`,tip=extra?.hint?` title="${escapeHTML(tr(extra.hint))}"`:'';
-        if(domain==='switch')return `<label class="setting toggle"${tip}><span>${label}</span><input type="checkbox" role="switch" ${attrs} ${s.state==='on'?'checked':''}></label>`;
+        const hint=extra?.hint?escapeHTML(tr(extra.hint)):'';
+        // The hint sits outside the label, so tapping it never changes the setting (it applies at once). A long one shows
+        // two lines and opens on a tap.
+        const hintId=`${this.uid}-hint-${key}`,open=this.openHints?.has(key);
+        const attrs=`data-setting="${id}" aria-label="${label}"${hint?` aria-describedby="${hintId}"`:''} ${s.state==='unavailable'||this.busy[id]?'disabled':''}`,tip=hint?` title="${hint}"`:'';
+        const note=hint?`<p class="hint${hint.length>110?' long':''}${open?' open':''}" id="${hintId}" data-hint="${key}">${hint}</p>`:'';
+        if(domain==='switch')return `<label class="setting toggle"${tip}><span>${label}</span><input type="checkbox" role="switch" ${attrs} ${s.state==='on'?'checked':''}></label>${note}`;
         if(domain==='select'){
             const values=(s.attributes?.options??Object.keys(extra)).filter(v=>v in extra);
-            return `<label class="setting"><span>${label}</span><select ${attrs}>${values.includes(s.state)?'':`<option value="" selected disabled>${tr('Not set')}</option>`}${values.map(v=>`<option value="${v}" ${v===s.state?'selected':''}>${tr(extra[v])}</option>`).join('')}</select></label>`;
+            return `<label class="setting"><span>${label}</span><select ${attrs}>${values.includes(s.state)?'':`<option value="" selected disabled>${tr('Not set')}</option>`}${values.map(v=>`<option value="${v}" ${v===s.state?'selected':''}>${tr(extra[v])}</option>`).join('')}</select></label>${note}`;
         }
         const value=Number(s.state),a=s.attributes??{},{unit,scale=1,min=a.min??0}=extra;
-        return `<label class="setting"${tip}><span>${label} · ${unit}</span><input type="number" ${attrs} min="${min/scale}" max="${(a.max??65535)/scale}" step="1" value="${s.state!==''&&Number.isFinite(value)?value/scale:''}"></label>`;
+        return `<label class="setting"${tip}><span>${label}<span class="sr"> · ${unit}</span></span><span class="input-wrap"><input type="number" ${attrs} min="${min/scale}" max="${(a.max??65535)/scale}" step="1" value="${s.state!==''&&Number.isFinite(value)?value/scale:''}"><i class="suffix">${unit}</i></span></label>${note}`;
     }
     // Settings apply at once and count as done only when the sensor's reported state matches.
     async applySetting(input,descriptor){
@@ -1013,37 +1537,75 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const areaChanges=this.pendingAreas.length>0||this.pendingClears.size>0;
         const hasChanges=this.dirty.size>0||areaChanges;
         const missing=[...this.dirty].some(id=>['unknown','unavailable',undefined].includes(this.state('text',this.zoneKey(id,'config')))||(this.native&&!this.nativeEditable(id)))||[...this.pendingClears,...this.pendingAreas.map(o=>o.type)].some(t=>!this.areaReady(t));
-        const save=this.shadowRoot.querySelector('[data-action="save"]');
+        const root=this.shadowRoot,save=root.querySelector('[data-action="save"]');
         const nativeBusy=this.native&&this.nativeTimeoutBusy();
         save.disabled=this.saving||nativeBusy||!hasChanges||missing;
-        save.textContent=this.saving?tr('Saving…'):this.dirty.size&&areaChanges?tr('Save all'):areaChanges?tr('Save areas'):tr('Save zones');
-        this.shadowRoot.querySelector('[data-action="discard"]').disabled=this.saving||!hasChanges;
-        const switcher=this.shadowRoot.querySelector('[data-action="zone-mode"]');
-        switcher.textContent=this.native?tr('Native zones'):tr('Software zones');switcher.classList.toggle('active',this.native);
+        setHtml(save,`${this.saving?icon('spinner',16):''}<span>${this.saving?tr('Saving…'):this.dirty.size&&areaChanges?tr('Save all'):areaChanges?tr('Save areas'):tr('Save zones')}</span>`);
+        root.querySelector('[data-action="discard"]').disabled=this.saving||!hasChanges;
+        // One button that names the kind on show and flips to the other one (its tooltip says which).
+        const switcher=root.querySelector('[data-action="zone-mode"]');
+        setHtml(switcher,`${icon('swap')}<span>${this.native?tr('Native zones'):tr('Software zones')}</span>`);
+        switcher.classList.toggle('active',this.native);switcher.classList.toggle('unavailable',!this.native&&!this.hasNativeControls());
         switcher.disabled=this.editing||nativeBusy;
-        switcher.title=this.native?tr('Switch to software zones'):this.hasNativeControls()?tr('Switch to native sensor zones'):tr('Enable native_zones in Zigbee2MQTT to use sensor zones');
-        this.shadowRoot.querySelector('#snap').disabled=this.native;
-        this.shadowRoot.querySelector('#snap').value=String(this.native?50:this.snap);
-        const drawBtn=this.shadowRoot.querySelector('[data-action="draw"]');
-        drawBtn.classList.toggle('active',this.mode==='draw');
+        switcher.title=switcher.disabled&&!this.saving?tr('Save or discard your changes before switching zone types.'):this.native?tr('Switch to software zones'):this.hasNativeControls()?tr('Switch to native sensor zones'):tr('Enable native_zones in Zigbee2MQTT to use sensor zones');
+        root.querySelector('#snap').disabled=this.native||this.mode==='areas';
+        root.querySelector('#snap').value=String(this.native?50:this.snap);
+        const tools=root.querySelector('.map-tools'),softwareSelected=!this.native&&this.drafts[this.selected]&&this.drafts[this.selected]!=='unmanaged';
+        tools.classList.toggle('show-snap',!this.native&&(this.mode==='draw'||Boolean(softwareSelected)));
+        tools.classList.toggle('more-open',Boolean(this.moreOpen));
+        // While one main tool is on, the other one folds to its icon on a small map.
+        tools.classList.toggle('mode-draw',this.mode==='draw');tools.classList.toggle('mode-areas',this.mode==='areas');
+        root.querySelector('[data-action="more"]').setAttribute('aria-expanded',String(Boolean(this.moreOpen)));
+        const drawBtn=root.querySelector('[data-action="draw"]');
+        drawBtn.classList.toggle('active',this.mode==='draw');drawBtn.classList.toggle('tonal',this.mode!=='draw');
         drawBtn.disabled=this.saving||!this.zonesKnown||(this.mode!=='draw'&&this.freeId()===null);
-        drawBtn.textContent=this.mode==='draw'?`✕ ${tr('Cancel draw')}`:`＋ ${tr('Draw zone')}`;
-        const areasBtn=this.shadowRoot.querySelector('[data-action="areas"]');
+        const off=this.offZones(),full=[1,2,3,4,5,6,7,8].filter(id=>!off.includes(id)).every(id=>this.drafts[id]);
+        drawBtn.title=this.saving?'':!this.zonesKnown?tr('Wait for all eight zone controls to connect.'):drawBtn.disabled&&full?tr('All eight zones are in use. Delete a zone to make room.'):'';
+        setHtml(drawBtn,this.mode==='draw'?`${icon('close')}<span>${tr('Cancel draw')}</span>`:`${icon('plus')}<span>${tr('Draw zone')}</span>`);
+        const areasBtn=root.querySelector('[data-action="areas"]');
         areasBtn.classList.toggle('active',this.mode==='areas');
         // Areas a ceiling sensor can't paint yet keep the button, so a click says why.
         areasBtn.disabled=this.saving||(this.mode!=='areas'&&!Object.keys(AREAS).some(t=>this.areaReady(t)||(this.needsNewerGrid()&&this.available('text',`${t}_zone_add`))));
-        areasBtn.textContent=this.mode==='areas'?`✕ ${tr('Cancel areas')}`:`▦ ${tr('Areas')}`;
-        this.shadowRoot.querySelector('header [data-action="settings"]').classList.toggle('active',this.panel==='settings');
-        this.shadowRoot.querySelector('.sidebar').classList.toggle('show-settings',this.panel==='settings');
+        setHtml(areasBtn,this.mode==='areas'?`${icon('close')}<span>${tr('Cancel areas')}</span>`:`${icon('areas')}<span>${tr('Areas')}</span>`);
+        const empty=root.querySelector('#map-empty');
+        empty.hidden=!(this.mode==='select'&&this.target===null&&!drawBtn.disabled&&this.zonesKnown&&!Object.values(this.drafts).some(Boolean));
+        const legend=root.querySelector('#legend'),legendBtn=root.querySelector('[data-action="legend"]');
+        legend.hidden=!this.legendOpen;legendBtn.classList.toggle('active',Boolean(this.legendOpen));legendBtn.setAttribute('aria-expanded',String(Boolean(this.legendOpen)));
+        root.querySelector('header [data-action="settings"]').classList.toggle('active',this.panel==='settings');
+        root.querySelector('ha-card').classList.toggle('settings-open',this.panel==='settings');
+        root.querySelector('.sidebar').classList.toggle('show-settings',this.panel==='settings');
         this.svg.setAttribute('aria-label',this.native?tr('Room map. Drag empty space to pan, wheel to zoom, select a sensor zone and choose Paint or Erase to edit its cells.'):tr('Room map. Drag empty space to pan, wheel to zoom, drag a zone to move it, drag corners to resize, click a dot to inspect a target.'));
-        this.shadowRoot.querySelector('.legend .shortcut').textContent=this.native?tr('Esc cancels'):tr('Arrow keys nudge · Esc cancels');
-        this.shadowRoot.querySelector('#map-hint').textContent=
+        root.querySelector('.legend .shortcut').textContent=this.native?tr('Esc cancels'):tr('Arrow keys nudge · Esc cancels');
+        // The hint floats under the buttons only while it says something you need now.
+        const hint=root.querySelector('#map-hint'),hintText=
             this.mode==='native-paint'?(this.nativeTool==='remove'?tr('Drag to erase sensor cells · Esc cancels'):tr('Drag to paint sensor cells · Esc cancels')):
             this.mode==='draw'?tr('Drag across the grid to draw a new zone'):
             this.mode==='areas'?(this.areaTool==='remove'?tr('Drag to erase {area} cells · click a dashed shape to undo it',{area:tr(AREAS[this.areaType].name)}):tr('Drag to paint {area} cells · click a dashed shape to undo it',{area:tr(AREAS[this.areaType].name)})):
             this.native&&this.selected?tr('Choose Paint or Erase to edit sensor cells · wheel to zoom'):
             this.selected?tr('Drag zone to move · corners to resize · wheel to zoom'):
             tr('Drag empty space to pan · wheel to zoom · click a zone or a dot');
+        // One line: on a small map only the part before the first ' · ' shows; the tooltip has it all.
+        const [first,...rest]=hintText.split(' · ');
+        setHtml(hint,`${escapeHTML(first)}${rest.length?`<span class="rest"> · ${escapeHTML(rest.join(' · '))}</span>`:''}`);hint.title=hintText;
+        hint.classList.toggle('show',this.mode!=='select'||(Boolean(this.selected)&&this.target===null&&!this.coarse&&!this.narrow()));
+        this.renderBar();
+    }
+    // Edits waiting for Save: zones, painted area shapes and cleared area types.
+    pendingCount(){return this.dirty.size+this.pendingAreas.length+this.pendingClears.size;}
+    // The bar under the side panel: away while everything is saved, a clear count with Save and Discard while something
+    // is not, and each new message for a few seconds. Errors stay until the next message.
+    renderBar(){
+        const root=this.shadowRoot,bar=root?.querySelector?.('#savebar');if(!this.mounted||!bar)return;
+        const msg=root.querySelector('#message'),head=root.querySelector('#savebar-head'),text=msg.textContent,n=this.pendingCount();
+        const error=msg.classList.contains('error'),recent=Date.now()-(this.noticeAt??0)<8000;
+        // Help that the map already shows, and what the bar itself says, are not repeated.
+        const shown=[tr('Drag across the grid to draw a zone. Nothing changes until you save.'),tr('Drag to erase 0.5 m cells. Save to apply.'),tr('Drag to paint 0.5 m cells. Save to apply.'),this.mode==='areas'?this.areaHelp():null,tr('All changes are saved.'),
+            trn(this.dirty.size,'{n} zone with unsaved changes.','{n} zones with unsaved changes.')];
+        const dup=shown.includes(text)||(!this.zonesKnown&&text===(this.lastProblem??tr('Loading your saved zones…')));
+        const state=this.saving?'saving':n?'changes':error&&!dup?'error':recent&&!dup&&text?'toast':'idle';
+        if(bar.dataset.state!==state)bar.dataset.state=state;
+        setHtml(head,state==='changes'?`<i></i>${trn(n,'{n} unsaved change','{n} unsaved changes')}`:'');
+        msg.classList.toggle('dup',dup&&state!=='saving');
     }
     async waitUntil(test,message,timeout=15000){
         const until=Date.now()+timeout;
@@ -1162,9 +1724,7 @@ export const TRANSLATIONS={
     it:{
         '{n} area edit was dropped: after the mounting change it is outside the sensor grid, so it cannot be saved.':'{n} modifica alle aree è stata scartata: con il nuovo montaggio è fuori dalla griglia del sensore, quindi non si può salvare.',
         '{n} area edits were dropped: after the mounting change they are outside the sensor grid, so they cannot be saved.':'{n} modifiche alle aree sono state scartate: con il nuovo montaggio sono fuori dalla griglia del sensore, quindi non si possono salvare.',
-        'AQARA FP400 · SPATIAL CONTROL':'AQARA FP400 · CONTROLLO SPAZIALE',
         'Room zones':'Zone della stanza',
-        'Draw your room. Give every space its own presence sensor.':'Disegna la tua stanza. Dai a ogni spazio il suo sensore di presenza.',
         'Connecting':'Connessione',
         'Sensor settings':'Impostazioni del sensore',
         'Settings':'Impostazioni',
@@ -1183,6 +1743,8 @@ export const TRANSLATIONS={
         'Zoom in':'Ingrandisci',
         'Zoom out':'Riduci',
         'Fit':'Adatta',
+        'Map key':'Legenda',
+        'More':'Altro',
         'Room map. Drag empty space to pan, wheel to zoom, drag a zone to move it, drag corners to resize, click a dot to inspect a target.':'Mappa della stanza. Trascina uno spazio vuoto per spostare la vista, usa la rotella per lo zoom, trascina una zona per spostarla, trascina gli angoli per ridimensionarla, clicca un pallino per vedere un rilevamento.',
         'Room map. Drag empty space to pan, wheel to zoom, select a sensor zone and choose Paint or Erase to edit its cells.':'Mappa della stanza. Trascina uno spazio vuoto per spostare la vista, usa la rotella per lo zoom, seleziona una zona del sensore e scegli Dipingi o Cancella per modificarne le celle.',
         'Live target positions':'Posizioni in tempo reale',
@@ -1196,6 +1758,8 @@ export const TRANSLATIONS={
         'Save areas':'Salva aree',
         'Save all':'Salva tutto',
         'Saving…':'Salvataggio…',
+        '{n} unsaved change':'{n} modifica non salvata',
+        '{n} unsaved changes':'{n} modifiche non salvate',
         // Areas: the name on its button, the name inside a sentence, and the hint.
         'Ignore spot':'Punto da ignorare',
         'ignore spot':'punto da ignorare',
@@ -1283,6 +1847,9 @@ export const TRANSLATIONS={
         'Zone {id} has an unreadable saved setting. It has not been replaced.':"La zona {id} ha un'impostazione salvata illeggibile. Non è stata sostituita.",
         'All changes are saved.':'Tutte le modifiche sono salvate.',
         'Native zone controls are unavailable. Enable native_zones in Zigbee2MQTT, or discard edits to return to software zones.':'I controlli delle zone native non sono disponibili. Attiva native_zones in Zigbee2MQTT, o scarta le modifiche per tornare alle zone software.',
+        'Size and position':'Dimensioni e posizione',
+        'New zone removed.':'Nuova zona rimossa.',
+        'Use this when the settings or areas here do not match the sensor, for example after a change in the Aqara app.':'Usalo quando le impostazioni o le aree qui non corrispondono al sensore, per esempio dopo una modifica nell\'app Aqara.',
         '{n} zone with unsaved changes.':'{n} zona con modifiche non salvate.',
         '{n} zones with unsaved changes.':'{n} zone con modifiche non salvate.',
         'Asked the sensor for its current settings and areas.':'Chieste al sensore le impostazioni e le aree attuali.',

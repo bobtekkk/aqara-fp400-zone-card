@@ -990,7 +990,7 @@ const scenarios = {
         const page = await open('?lang=it&latency=50');
         const look = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, q = s => r.querySelector(s).textContent; return {title: q('h1'), legend: q('.legend'), list: q('#zone-list'), settings: q('#settings'), areas: q('#inspector')}; });
         let s = await st(page), v = await look();
-        check('LANG1 an Italian profile gets the card in Italian, although Home Assistant names the language only after the card is set up', v.title === 'Zone della stanza' && s.saveLabel === 'Salva zone' && s.drawLabel === '＋ Disegna zona' && /Posizioni in tempo reale/.test(v.legend), {v, s});
+        check('LANG1 an Italian profile gets the card in Italian, although Home Assistant names the language only after the card is set up', v.title === 'Zone della stanza' && s.saveLabel === 'Salva zone' && s.drawLabel === 'Disegna zona' && /Posizioni in tempo reale/.test(v.legend), {v, s});
         check('LANG2 the zone rows too', /Occupata · 1 persona, fermo/.test(v.list) && /Vuota/.test(v.list), v.list);
         await btn(page, 'draw').click(); await drag(page, [100, 400], [250, 550]);
         s = await st(page);
@@ -1000,7 +1000,7 @@ const scenarios = {
         check('LANG4 and saving says so in Italian', s.message === 'Salvato. Le tue zone sono attive in Home Assistant.', s);
         await btn(page, 'areas').click();
         s = await st(page); v = await look();
-        check('LANG5 areas: buttons, names and help in Italian', s.areasLabel === '✕ Annulla aree' && /Punto da ignorare/.test(v.areas) && s.message.startsWith('Trascina sulla mappa per dipingere celle «punto da ignorare».'), {s, areas: v.areas});
+        check('LANG5 areas: buttons, names and help in Italian', s.areasLabel === 'Annulla aree' && /Punto da ignorare/.test(v.areas) && s.message.startsWith('Trascina sulla mappa per dipingere celle «punto da ignorare».'), {s, areas: v.areas});
         await btn(page, 'areas').click();
         await page.locator('fp400-zone-card header [data-action="settings"]').click();
         v = await look();
