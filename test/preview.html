@@ -15,6 +15,7 @@ import '../dist/fp400-zone-card.js';
 // other=<prefix> (a second FP400, paired first, with the zone "Other desk") · other_base=<topic> (it is on another Zigbee2MQTT)
 // off=<n,n> (these software zone configurations are turned off in Home Assistant) · nopeople (no people_only: converter 0.6)
 // window.__sim.turnOn(n) turns software zone n's configuration on again
+// ring (ignore spots on every cell but x -2..2.5 m, y 0..4 m, as on the real room of the 2026-12-24 review)
 const params=new URLSearchParams(location.search),old=params.has('oldconv'),mqtt=params.has('mqtt');
 const device=params.get('prefix')??'0x54ef440000000001',card=document.querySelector('fp400-zone-card'),states={};
 if(params.has('phone'))document.querySelector('main').className='phone';
@@ -59,6 +60,8 @@ if(!params.has('nosettings')){
 // and Home Assistant's service call returns before that work finishes.
 const AREAS=['interference','entry_exit','edge'],types=params.has('noblocks')?[]:old?['interference']:AREAS;
 const masks=Object.fromEntries(AREAS.map(t=>[t,new Uint8Array(40)]));
+// Column c holds x (7-c)*50..(8-c)*50, so the room left free is columns 3..11 of rows 0..7.
+if(params.has('ring'))for(let bit=0;bit<320;bit++){const row=bit>>4,col=bit%16;if(row>7||col<3||col>11)masks.interference[bit>>3]|=0x80>>(bit%8);}
 const sim=window.__sim={latency:Number(params.get('latency')??400),fail:false,keepTargets:false,nativeFail:'',nativeDelay:Number(params.get('native_delay')??20000),calls:[],shapes:[],ws:[],topics:[],
     targets:[{id:1,x:-25,y:82,moving:true,type:'person'},{id:4,x:-160,y:260,moving:false,type:'pet'}]};
 const maskHex=t=>[...masks[t]].map(b=>b.toString(16).padStart(2,'0')).join('');
