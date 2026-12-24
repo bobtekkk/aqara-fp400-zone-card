@@ -19,6 +19,10 @@ Only the card changed. The converter is the one from 0.8.0 with a new version nu
 - **Fit and the first view frame the room**, not every ignore spot around it. Press **Fit** again to see all areas.
 - **Areas:** the button that closed the tool is now **Done**, and it keeps your painted cells until you **Save** or **Discard**, like every other way out of the tool, including Esc. Before, Cancel areas and Esc threw them away.
 - **Sensor zones:** **Paint** and **Erase** stay on for more strokes, like in Areas.
+- **In a panel view the card fills the whole page**, instead of stopping at 1440 px with empty bands on both sides.
+- **A narrow card gets the phone layout**: in a dashboard column under about 760 px the map sits above the zone list instead of being squeezed beside it.
+- **The zone type switch only shows when the sensor has native zones** (native_zones on in Zigbee2MQTT), so it no longer takes the first spot as a button that does nothing.
+- **Calmer map:** the ignore-spot hatch is softer, and the sensor's view on the map matches where it really sees people.
 
 ### Fixed
 
@@ -33,6 +37,19 @@ Only the card changed. The converter is the one from 0.8.0 with a new version nu
 - **The Live badge explains itself on touch screens:** tap it to see why positions are paused or missing.
 - **New zones are named in your language** ("Zona 3" in Italian).
 - **When Zigbee2MQTT is down, the card says so at once**, instead of loading for 15 seconds and then showing "0 / 8".
+- **No stray scrollbars:** the card no longer makes the page a little taller than the window, and picking a zone no longer adds a sideways scrollbar to the side panel.
+- **The save bar sits right under the zone details** on tall screens, not in the far corner.
+- **The mouse wheel no longer changes a number in Settings by accident:** it scrolls the panel. Arrow and spinner steps are sent as one value once you stop.
+- **Wheel and touchpad zoom follow how far you scroll**, so a touchpad flick no longer jumps to full zoom.
+- **People sitting still stay on the map** as faded dots while the sensor pauses its position reports, as long as their zone is still occupied.
+- **Fit shows the far wall** even when the live dots arrive after the map was drawn. On a phone the map is as tall as the room, and pressing Fit again no longer moves the button.
+- **Phones:** the zoom buttons step aside on touch screens (pinch instead), so they no longer cover a zone corner. The Live note no longer covers Home Assistant's top bar, notes and menus close when you tap elsewhere, and in Areas the tools come first.
+- **Esc** closes Settings, then lets go of the picked zone. Save and Discard from the keyboard keep the focus in the card.
+- **Draw zone** no longer shows resize handles on the picked zone that would draw instead. An empty room shows one Draw zone button, not two.
+- **Themes:** on a light theme moving and still dots look different, see-through themes get solid notes and menus, and themes with newer colour formats are read correctly.
+- **Turned maps** (90, 180 or 270 degrees): zone name tags sit inside their zones.
+- **Italian:** the zone status shows in full, and a zone row keeps its height while people come and go.
+- **The card no longer disappears** in pop-ups or layouts that size cards by their content.
 
 ## [0.8.0] - 2026-12-22
 

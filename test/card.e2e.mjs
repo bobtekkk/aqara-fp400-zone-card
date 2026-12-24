@@ -1871,6 +1871,26 @@ const scenarios = {
             noErrors(`LOOKPANEL12 ${tag}`, page); await page.close();
         }
     },
+    async LOOKSTEADY() { // review of the weak-spot fixes: a parent that sizes by content still shows the card; translated rows keep one height
+        let page = await open('?panel&width=900&mqtt&admin&tick=600000', {viewport: {width: 1440, height: 900}});
+        const width = await page.evaluate(() => document.querySelector('fp400-zone-card').getBoundingClientRect().width);
+        check('LOOKSTEADY1 in a parent that sizes by its content the card is still there, not 0 px wide', width >= 300, width);
+        noErrors('LOOKSTEADY2', page); await page.close();
+        const heights = async lang => {
+            const p = await open(`?mqtt&admin&tick=600000${lang ? '&lang=' + lang : ''}`, {viewport: {width: 1440, height: 900}});
+            const h = () => p.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {row: r.querySelector('.zone-row[data-zone="1"]').getBoundingClientRect().height, line: r.querySelector('.zone-row[data-zone="1"] small').textContent}; });
+            const out = [await h()];
+            await p.evaluate(() => { window.__sim.targets = window.__sim.targets.map(t => ({...t, moving: false})); window.__sim.sendTargets(); const c = document.querySelector('fp400-zone-card'); c.hass = {...c.hass}; });
+            await p.waitForTimeout(300); out.push(await h());
+            await p.evaluate(() => { const c = document.querySelector('fp400-zone-card'), id = c.entity('binary_sensor', c.zoneKey(1, 'occupancy')); window.__sim.targets = []; window.__sim.sendTargets(); c.hass.states[id] = {...c.hass.states[id], state: 'off'}; c.hass = {...c.hass}; });
+            await p.waitForTimeout(300); out.push(await h());
+            noErrors(`LOOKSTEADY ${lang || 'en'}`, p); await p.close(); return out;
+        };
+        const it = await heights('it');
+        check('LOOKSTEADY3 in Italian the Desk row keeps one height while people move and leave', new Set(it.map(x => x.row)).size === 1 && it[0].line !== it[2].line, it);
+        const en = await heights('');
+        check('LOOKSTEADY4 in English the rows stay one line tall', new Set(en.map(x => x.row)).size === 1 && en[0].row < it[0].row, {en, it: it[0]});
+    },
     async LOOKNARROW() { // L6: a card as narrow as a phone gets the phone layout on any screen; a wide one keeps its columns
         for (const [query, viewport, narrow, what] of [['?width=500', {width: 1440, height: 900}, true, 'a 500 px dashboard column'], ['?width=400', {width: 1440, height: 900}, true, 'a 400 px column'],
             ['?panel', {width: 900, height: 900}, true, 'a panel view in a 900 px window'], ['', {width: 1440, height: 900}, false, 'a 1440 px window'], ['?panel', {width: 2276, height: 1300}, false, 'a panel view at 2276 px']]) {

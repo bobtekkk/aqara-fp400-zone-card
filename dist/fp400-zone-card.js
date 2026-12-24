@@ -340,7 +340,7 @@ const NARROW=`
 // The host is a flow root, so the card's margin stays inside it and the page is never taller than the window. It is also
 // the container the phone layout asks about, so a card in a narrow dashboard column gets it too, not only a phone.
 const STYLE=`
-:host{display:flow-root;height:100%;container:fp400/inline-size;
+:host{display:flow-root;height:100%;container:fp400/inline-size;contain-intrinsic-inline-size:360px;
   --fp-bg:var(--ha-card-background,var(--card-background-color,#101b24));
   --ink:var(--primary-text-color,#eef5f6);
   --muted:var(--secondary-text-color,#93a8b5);
@@ -578,6 +578,7 @@ ha-card.light .lg-dot{background:var(--ink);box-shadow:0 0 0 2px #fff,0 0 0 3px 
 .zone-row small,.area-type small{display:block;margin-top:2px;font-size:13px;line-height:1.35;color:var(--muted)}
 /* Two lines, so a longer language still says how many people are in the zone and whether they move. */
 .zone-row small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}
+@container fp400 (min-width:761px){.two-line .zone-row small{min-height:2.7em}}
 .occ{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 9px;border-radius:13px;background:var(--zone-color);color:#08201a;font-size:13px;font-weight:700;flex-shrink:0}
 .occ[hidden]{display:none}
 .occ .ic{stroke-width:2.6}
@@ -1722,6 +1723,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     get waitingOffline(){return !this.zonesKnown&&this.offline();}
     renderList(){const list=this.shadowRoot.querySelector('#zone-list');if(list)this.keepFocus(list,()=>this.drawList(list));}
     drawList(list){
+        // A translated status line can need two lines in the side panel: it always gets room for two, so a row never grows and
+        // shrinks while people come and go, moving what sits under it.
+        list.classList.toggle('two-line',language!=='en');
         const rows=[];
         for(let id=1;id<=8;id++){
             const z=this.drafts[id],removed=!z&&this.dirty.has(id)&&this.saved[id];if(!z&&!removed)continue;

@@ -161,7 +161,7 @@ payload, including values that Home Assistant has not discovered as entities.
 
 ### Native sensor zones
 
-Native zones are optional: enable **native_zones** in the FP400's Zigbee2MQTT device options first, then click **Software zones** at the top left of the map (on a phone, behind the ⋯ button) to switch to **Native zones**, the detection zones computed by the FP400 itself. The option is off by default, so software-only installations do not get the 40 native editor entities. Save or discard current edits before switching; switching does not copy or replace your zones.
+Native zones are optional: enable **native_zones** in the FP400's Zigbee2MQTT device options first, then click **Software zones** at the top left of the map (on a phone, behind the ⋯ button; it only shows once native zones are on) to switch to **Native zones**, the detection zones computed by the FP400 itself. The option is off by default, so software-only installations do not get the 40 native editor entities. Save or discard current edits before switching; switching does not copy or replace your zones.
 
 The card opens on the zones you used last in that browser. The first time, it opens on software zones, or on native zones if those are the only ones you use.
 
