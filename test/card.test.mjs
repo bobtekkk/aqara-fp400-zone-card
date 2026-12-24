@@ -43,7 +43,7 @@ test('a ceiling sensor gets a map all around it, so zones can go behind it',()=>
  assert.deepEqual(rangeBox(0,ceiling),{x_min:-600,x_max:600,y_min:-600,y_max:600});
  assert.deepEqual(rangeBox(90,ceiling),{x_min:-600,x_max:600,y_min:-600,y_max:600});
  assert.deepEqual(fitView([],0,ceiling),{x:-300,y:-300,width:600,height:600},'the sensor sits in the middle of an empty map');
- assert.deepEqual(fitView([{x:100,y:300}],0,ceiling),{x:-190,y:-360,width:380,height:760},'Fit keeps the sensor in the middle');
+ assert.deepEqual(fitView([{x:100,y:300}],0,ceiling),{x:-190,y:-360,width:380,height:700},'Fit keeps the sensor about in the middle');
  assert.deepEqual(rectangleFromPoints({x:-310,y:-190},{x:90,y:-560},50,rangeBox(0,ceiling)),{x_min:-300,x_max:100,y_min:-550,y_max:-200});
  assert.deepEqual(rectangleFromPoints({x:0,y:-190},{x:100,y:-560}),{x_min:0,x_max:100,y_min:-50,y_max:-50},'on a wall the map still stops just behind the sensor');
 });

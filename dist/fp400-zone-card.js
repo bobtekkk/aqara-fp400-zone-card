@@ -87,6 +87,8 @@ export function rangeBox(deg,limits=LIMITS){
 }
 // Live data re-renders many times a second; replacing unchanged nodes under the pointer swallows clicks.
 const setHtml = (el,html) => {if(el._html!==html){el._html=html;el.innerHTML=html;}};
+// Screen pixels the map keeps free at its top for the floating buttons, and at its bottom (wall) for the ruler.
+const MAP_TOP=60,RULER_PAD=26;
 // A pointer that moves less than this many screen pixels has not dragged anything: a click that wobbles a little (F10).
 const DRAG_PX=4;
 // A finger may wobble a bit more and still tap.
@@ -179,7 +181,10 @@ export function fitView(points,deg=0,limits=LIMITS) {
     points=[...points,{x:0,y:0}];
     if(points.length===1)return deg?{x:box.x_min,y:box.y_min,width:box.x_max-box.x_min,height:box.y_max-box.y_min}:{x:-300,y:Math.max(box.y_min,-300),width:600,height:600};
     const x1=clamp(Math.min(...points.map(p=>p.x))-90,box.x_min,box.x_max-200), x2=clamp(Math.max(...points.map(p=>p.x))+90,box.x_min+200,box.x_max);
-    const y1=clamp(Math.min(...points.map(p=>p.y))-60,box.y_min,box.y_max-200), y2=clamp(Math.max(...points.map(p=>p.y))+100,box.y_min+200,box.y_max);
+    // The map keeps a strip for its buttons itself (setViewBox), so a little room past the farthest point is enough. A wall
+    // sensor with nothing in front of it lower down gets just 20 cm under it, not a band of nothing behind the wall.
+    const behind=limits!==CEILING_LIMITS&&!points.slice(0,-1).some(p=>p.y<0);
+    const y1=behind?Math.max(box.y_min,-20):clamp(Math.min(...points.map(p=>p.y))-60,box.y_min,box.y_max-200), y2=clamp(Math.max(...points.map(p=>p.y))+40,box.y_min+200,box.y_max);
     return {x:x1,y:y1,width:Math.max(300,x2-x1),height:Math.max(300,y2-y1)};
 }
 // The sensor's area masks: 20 rows x 16 columns of 50 cm cells covering x -400..400 and 10 m of y from y0.
@@ -298,10 +303,44 @@ function outlinePath(bits,y0=0){
     }
     return d;
 }
+// The phone layout, with the panels under the map. A phone gets it from the width of its screen, and so does a card in a
+// narrow dashboard column, from its own width (the host is the container fp400).
+const NARROW=`
+  ha-card{display:block;height:auto;margin:0;overflow:clip}
+  header{min-height:56px;padding:8px 6px 8px 16px}
+  h1{flex-shrink:0;font-size:18px;overflow:visible}
+  .header-actions{flex:1 1 0;justify-content:flex-end}
+  .live-note{right:8px;width:calc(100% - 16px)}
+  .live{height:auto;min-height:30px;max-width:none;min-width:0;padding:4px 10px;border-radius:15px;font-size:12px;line-height:1.25;white-space:normal}
+  .live span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .main{display:block;padding:0 8px 8px}
+  .canvas-panel{border-radius:12px}
+  .map-wrap{flex:none;height:var(--map-h,56vh);min-height:340px;max-height:540px}
+  .map-top{top:8px;left:8px;right:8px}
+  .map-zoom{right:8px;bottom:8px}
+  .map-zoom .icon-btn{width:36px;height:36px}
+  .legend{left:8px;right:56px;bottom:8px;width:auto}
+  ha-card.settings-open .canvas-panel{display:none}
+  .sidebar{overflow:visible;gap:18px;padding:16px 2px 4px}
+  .sidebar.show-settings{padding-bottom:4px}
+  .sidebar.show-settings::after{content:none}
+  .sidebar.has-target .inspector,.sidebar.areas-open .inspector{order:-1}
+  .zone-row{min-height:54px;padding:8px 12px}
+  .zone-row strong{font-size:15px}
+  .savebar{position:sticky;bottom:0;z-index:5;margin:12px -8px -8px;border-radius:16px 16px 0 0;box-shadow:0 -6px 22px rgba(0,0,0,.3);background:linear-gradient(var(--bar),var(--bar)),var(--primary-background-color,#111)}
+  .savebar[data-state=changes]{flex-direction:row;align-items:center;flex-wrap:wrap}
+  .savebar[data-state=changes] .savebar-text{flex:1;min-width:160px}
+  .savebar .footer-actions{flex:1 0 100%}
+  .shortcut{display:none}
+  /* Two fingers zoom on a touch screen, so Zoom in and Zoom out step aside: they covered a zone's corner there. */
+  @media(pointer:coarse){.map-zoom [data-action=zoom-in],.map-zoom [data-action=zoom-out]{display:none}}
+`;
 // Colours come from the Home Assistant theme; the card's own calm dark palette is the fallback. ha-card gets the class
 // light on a light theme (applyTheme), which only darkens what would be too pale on white.
+// The host is a flow root, so the card's margin stays inside it and the page is never taller than the window. It is also
+// the container the phone layout asks about, so a card in a narrow dashboard column gets it too, not only a phone.
 const STYLE=`
-:host{display:block;height:100%;
+:host{display:flow-root;height:100%;container:fp400/inline-size;
   --fp-bg:var(--ha-card-background,var(--card-background-color,#101b24));
   --ink:var(--primary-text-color,#eef5f6);
   --muted:var(--secondary-text-color,#93a8b5);
@@ -317,7 +356,8 @@ button:disabled{cursor:not-allowed}
 .ic-more circle{fill:currentColor;stroke:none}
 .ic-mask{display:block;flex-shrink:0;background:currentColor;-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
 .ic-spinner{animation:fp-spin .8s linear infinite}
-ha-card{display:flex;flex-direction:column;margin:8px auto;max-width:1440px;height:calc(100dvh - 80px);overflow:hidden;
+/* Isolated, so the card's floating parts stay under Home Assistant's top bar when the page scrolls. */
+ha-card{display:flex;flex-direction:column;margin:8px auto;max-width:1440px;height:calc(100dvh - 80px);overflow:hidden;isolation:isolate;
   background:var(--fp-bg);color:var(--ink);font-size:14px;line-height:1.4;
   border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--line));border-radius:var(--ha-card-border-radius,12px);box-shadow:var(--ha-card-box-shadow,none);
   --accent:var(--primary-color,#67e4b8);--accent-ink:color-mix(in srgb,var(--accent) 78%,var(--ink));--on-accent:var(--text-primary-color,#06281c);
@@ -331,11 +371,13 @@ ha-card{display:flex;flex-direction:column;margin:8px auto;max-width:1440px;heig
   --grid-major:color-mix(in srgb,var(--ink) 10%,var(--map-bg));
   --range-line:color-mix(in srgb,var(--ink) 22%,var(--map-bg));
   --glass:color-mix(in srgb,var(--fp-bg) 84%,transparent);
+  /* The card colour on the page colour: panels that float over other text stay readable on a see-through card. */
+  --solid-bg:linear-gradient(var(--fp-bg),var(--fp-bg)),var(--primary-background-color,#111);
   --float:0 2px 10px rgba(0,0,0,.28);
   --veil:rgba(0,0,0,.4)}
 ha-card.light{--accent-ink:color-mix(in srgb,var(--accent) 62%,var(--ink));--map-bg:color-mix(in srgb,var(--ink) 4%,var(--fp-bg));--veil:rgba(30,40,50,.11);--float:0 2px 10px rgba(0,0,0,.12);--warn-ink:#8a5300;--danger-ink:var(--error-color,#c62828)}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px;padding:10px 12px 10px 20px;flex-shrink:0}
-h1{margin:0;font-size:20px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h1{margin:0;font-size:20px;font-weight:var(--ha-font-weight-medium,500);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .header-actions{display:flex;align-items:center;gap:6px;min-width:0}
 .live{display:inline-flex;align-items:center;gap:8px;height:32px;max-width:300px;padding:0 13px;border-radius:16px;background:var(--inset);color:var(--muted);font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden}
 .live span{overflow:hidden;text-overflow:ellipsis}
@@ -350,16 +392,18 @@ h1{margin:0;font-size:20px;font-weight:600;line-height:1.2;white-space:nowrap;ov
 .live:disabled .ic-mask{display:none}
 .live:not(:disabled):hover,.live[aria-expanded=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 40%,transparent)}
 header{position:relative}
-.live-note{position:absolute;top:calc(100% - 4px);right:58px;z-index:6;width:min(320px,calc(100% - 70px));padding:12px 14px;border-radius:14px;background:var(--fp-bg);box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:13px;line-height:1.45;color:var(--ink)}
+.live-note{position:absolute;top:calc(100% - 4px);right:58px;z-index:6;width:min(320px,calc(100% - 70px));padding:12px 14px;border-radius:14px;background:var(--solid-bg);box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:13px;line-height:1.45;color:var(--ink)}
 .live-note[hidden]{display:none}
 .icon-btn{display:inline-grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--ink)}
 .icon-btn:hover:not(:disabled){background:var(--hover)}
 .icon-btn.active{background:color-mix(in srgb,var(--accent) 18%,var(--fp-bg));color:var(--accent-ink)}
 .icon-btn:disabled{opacity:.38}
 .tracking-help:not([hidden]){margin:0 12px 10px;padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--warn) 14%,var(--fp-bg));color:var(--warn-ink);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
-.main{display:grid;grid-template-columns:minmax(0,1fr) var(--side,300px);grid-template-rows:minmax(0,1fr) auto;column-gap:14px;flex:1;min-height:0;padding:0 12px 12px}
+/* The side panel is as tall as what it holds (it scrolls when that is more than the card), so the save bar comes right
+   under the zone just edited, not in the far corner of a tall card. */
+.main{display:grid;grid-template-columns:minmax(0,1fr) var(--side,300px);grid-template-rows:minmax(0,max-content) auto 1fr;column-gap:14px;flex:1;min-height:0;padding:0 12px 12px}
 ha-card.settings-open{--side:380px}
-.canvas-panel{grid-column:1;grid-row:1/span 2;min-width:0;min-height:0;display:flex;flex-direction:column;border-radius:14px;overflow:hidden;background:var(--map-bg)}
+.canvas-panel{grid-column:1;grid-row:1/-1;min-width:0;min-height:0;display:flex;flex-direction:column;border-radius:14px;overflow:hidden;background:var(--map-bg)}
 .map-wrap{flex:1;min-height:240px;position:relative;overflow:hidden}
 .map-canvas{position:absolute;inset:0;overflow:hidden}
 .map{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none;outline:none;cursor:grab}
@@ -384,7 +428,7 @@ ha-card.settings-open{--side:380px}
 .grid-minor{stroke:var(--grid-minor)}
 .grid-major{stroke:var(--grid-major)}
 .range-outline{fill:none;stroke:var(--range-line);stroke-width:1px}
-.cone-a{stop-color:var(--accent);stop-opacity:.075}
+.cone-a{stop-color:var(--accent);stop-opacity:.05}
 .cone-b{stop-color:var(--accent);stop-opacity:0}
 .area-cell{fill:none}
 .area-fill.edge:not([fill]){fill:var(--veil)}
@@ -433,6 +477,8 @@ ha-card.light .zone{--zs:color-mix(in srgb,var(--zc) 60%,#000)}
 .target:not(.still):not(.thing) .dot{filter:drop-shadow(0 0 4px rgba(255,255,255,.45))}
 ha-card.light .target.still:not(.thing) .dot{stroke:var(--ink)}
 ha-card.light .target:not(.still):not(.thing) .dot{filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
+/* On white a moving person is a dark dot, so it never looks like a still one (a pale ring). */
+ha-card.light .target:not(.still):not(.thing) .dot{fill:var(--ink);stroke:#fff}
 ha-card.light .target.thing .tlabel{fill:#8a5300}
 .tlabel{font-weight:600;paint-order:stroke;stroke:var(--map-bg);stroke-linejoin:round}
 ha-card.light .target:not(.thing) .tlabel{fill:var(--ink)}
@@ -469,6 +515,7 @@ ha-card.offline .map-tools{display:none}
 .btn.danger{color:var(--danger-ink)}
 .btn.danger:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 14%,var(--fp-bg))}
 .btn.wide{width:100%;justify-content:flex-start}
+.map-tools .btn[hidden]{display:none}
 .map-tools .btn:not(.tonal):not(.active){background:transparent}
 .map-tools .btn:not(.tonal):not(.active):hover:not(:disabled){background:var(--inset)}
 .btn.more{display:none;padding:0 10px}
@@ -485,16 +532,17 @@ select{appearance:none;-webkit-appearance:none;height:36px;border:0;border-radiu
   background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px;background-repeat:no-repeat}
 select:hover:not(:disabled){background-color:var(--hover)}
 select:disabled{opacity:.45;cursor:not-allowed}
-select option{background:var(--fp-bg);color:var(--ink)}
+select option{background:var(--solid-bg);color:var(--ink)}
 .map-zoom{position:absolute;right:12px;bottom:12px;z-index:2;display:flex;flex-direction:column;gap:2px;padding:4px;border-radius:14px;background:var(--glass);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:var(--float)}
 .map-zoom .icon-btn{width:38px;height:38px;border-radius:10px}
 .map-zoom .sep{height:1px;margin:3px 6px;background:var(--line)}
-.legend{position:absolute;right:66px;bottom:12px;z-index:3;width:290px;display:flex;flex-direction:column;gap:9px;padding:14px 16px;border-radius:14px;background:var(--fp-bg);box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:13px;line-height:1.45;color:var(--muted)}
+.legend{position:absolute;right:66px;bottom:12px;z-index:3;width:290px;display:flex;flex-direction:column;gap:9px;padding:14px 16px;border-radius:14px;background:var(--solid-bg);box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:13px;line-height:1.45;color:var(--muted)}
 .legend[hidden]{display:none}
 .legend strong{color:var(--ink);font-size:14px;font-weight:600}
 .legend-row{display:flex;align-items:center;gap:10px;color:var(--ink)}
 .legend-row i{width:14px;height:14px;flex-shrink:0;display:inline-block;border-radius:50%}
 .lg-dot{background:#f6fbff;box-shadow:0 0 0 2px #142731}
+ha-card.light .lg-dot{background:var(--ink);box-shadow:0 0 0 2px #fff,0 0 0 3px var(--ink)}
 .lg-ring{box-shadow:inset 0 0 0 2px var(--ink)}
 .lg-thing{box-shadow:inset 0 0 0 2px #ffb74d}
 .legend-row i.lg-area{border-radius:3px;background:repeating-linear-gradient(45deg,var(--area-color) 0 1.5px,transparent 1.5px 4px);box-shadow:inset 0 0 0 1px var(--area-color)}
@@ -504,11 +552,12 @@ select option{background:var(--fp-bg);color:var(--ink)}
 .map-empty .btn{grid-row:2}
 .map-empty[hidden]{display:none}
 .map-empty .btn{pointer-events:auto;min-height:52px;padding:0 24px;border-radius:26px;font-size:16px;box-shadow:0 8px 28px rgba(0,0,0,.3)}
-.sidebar{grid-column:2;grid-row:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:22px;padding:2px 2px 12px;scrollbar-width:thin}
+/* Positioned, so what is hidden for screen readers in it scrolls with it and never makes the page taller. */
+.sidebar{grid-column:2;grid-row:1;min-height:0;position:relative;overflow-x:hidden;overflow-y:auto;display:flex;flex-direction:column;gap:22px;padding:2px 2px 12px;scrollbar-width:thin}
 .sidebar.show-settings>section:not(.settings),.sidebar:not(.show-settings)>.settings{display:none}
 .sidebar.show-settings{padding-bottom:0}
 .sidebar.show-settings::after{content:"";position:sticky;bottom:0;flex:none;height:34px;margin-top:-22px;background:linear-gradient(to bottom,transparent,var(--fp-bg));pointer-events:none}
-.section-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 10px;font-size:14px;font-weight:600;line-height:1.3;letter-spacing:0;color:var(--muted)}
+.section-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 10px;font-size:14px;font-weight:var(--ha-font-weight-medium,500);line-height:1.3;letter-spacing:0;color:var(--muted)}
 .cap{display:inline-block;text-transform:lowercase}
 .cap::first-letter{text-transform:uppercase}
 #zone-count{font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
@@ -523,9 +572,10 @@ select option{background:var(--fp-bg);color:var(--ink)}
 .zone-row .swatch{width:12px;height:12px;border-radius:50%;background:var(--zone-color);flex-shrink:0}
 .area-type .swatch{width:14px;height:30px;border-radius:5px;flex-shrink:0;background:repeating-linear-gradient(45deg,var(--area-color) 0 2px,transparent 2px 5px);box-shadow:inset 0 0 0 1.5px var(--area-color)}
 .zone-info{flex:1;min-width:0}
-.zone-row strong,.area-type strong{display:block;font-size:16px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zone-row strong,.area-type strong{display:block;font-size:16px;font-weight:var(--ha-font-weight-medium,500);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .zone-row small,.area-type small{display:block;margin-top:2px;font-size:13px;line-height:1.35;color:var(--muted)}
-.zone-row small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Two lines, so a longer language still says how many people are in the zone and whether they move. */
+.zone-row small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}
 .occ{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 9px;border-radius:13px;background:var(--zone-color);color:#08201a;font-size:13px;font-weight:700;flex-shrink:0}
 .occ[hidden]{display:none}
 .occ .ic{stroke-width:2.6}
@@ -561,10 +611,10 @@ select option{background:var(--fp-bg);color:var(--ink)}
 .segmented .btn{min-height:38px;border-radius:9px;background:transparent;color:var(--muted)}
 .segmented .btn:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--ink)}
 .segmented .btn.active,.segmented .btn.active:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 24%,var(--fp-bg));color:var(--accent-ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.25)}
-.inspector .btn.danger{margin-left:-8px;padding:0 10px}
+.inspector .btn.danger{margin-left:-2px;padding:0 10px}
 .inspector-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}
 .inspector-head .section-title{margin:0}
-.inspector .inspector-head .btn.danger{min-height:32px;margin:-4px -10px -4px 0;font-size:13px}
+.inspector .inspector-head .btn.danger{min-height:32px;margin:-4px -2px -4px 0;font-size:13px}
 .area-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .area-chip{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:15px;background:var(--raised);font-size:13px}
 .area-chip i{width:10px;height:10px;border-radius:3px;background:var(--area-color)}
@@ -585,7 +635,7 @@ select option{background:var(--fp-bg);color:var(--ink)}
 .settings-head .section-title{margin:8px 0 2px;font-size:18px;color:var(--ink)}
 .settings-head .small-note{margin:0}
 .set-group{padding:2px 14px;border-radius:14px;background:var(--raised)}
-.group-title{margin:0 0 6px 4px;font-size:13px;font-weight:600;color:var(--muted)}
+.group-title{margin:0 0 6px 4px;font-size:13px;font-weight:var(--ha-font-weight-medium,500);color:var(--muted)}
 .lock-note{margin:0 0 8px 4px}
 .setting{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;min-height:52px;padding:8px 0;font-size:14px;line-height:1.35;border-top:1px solid color-mix(in srgb,var(--ink) 7%,transparent);cursor:pointer}
 .set-group .setting:first-child{border-top:0}
@@ -605,13 +655,13 @@ select option{background:var(--fp-bg);color:var(--ink)}
 .setting input:disabled,.setting select:disabled,.toggle-row input:disabled{opacity:.45;cursor:not-allowed}
 .set-group.room{display:flex;flex-direction:column;gap:8px;padding:12px 14px}
 .set-group.room .small-note{margin:0 0 4px}
-.savebar{grid-column:2;grid-row:2;display:flex;flex-direction:column;gap:12px;margin-top:10px;padding:14px;border-radius:14px;background:var(--raised)}
+.savebar{grid-column:2;grid-row:2;display:flex;flex-direction:column;gap:12px;margin-top:10px;padding:14px;border-radius:14px;--bar:var(--raised);background:var(--bar)}
 .savebar:not([data-state=idle]){animation:fp-rise .18s ease-out}
 /* At rest the bar is out of sight but still there, so a screen reader hears each new message. */
 .savebar[data-state=idle]{position:absolute;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.savebar[data-state=changes],.savebar[data-state=saving]{background:color-mix(in srgb,var(--accent) 13%,var(--fp-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 38%,transparent)}
-.savebar[data-state=error]{background:color-mix(in srgb,var(--danger) 13%,var(--fp-bg))}
-.savebar-head{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:600}
+.savebar[data-state=changes],.savebar[data-state=saving]{--bar:color-mix(in srgb,var(--accent) 13%,var(--fp-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 38%,transparent)}
+.savebar[data-state=error]{--bar:color-mix(in srgb,var(--danger) 13%,var(--fp-bg))}
+.savebar-head{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:var(--ha-font-weight-medium,500)}
 .savebar-head:empty{display:none}
 .savebar-head i{width:9px;height:9px;border-radius:50%;background:var(--accent)}
 .message{font-size:13px;line-height:1.45;color:var(--muted)}
@@ -643,37 +693,17 @@ select option{background:var(--fp-bg);color:var(--ink)}
   .map-tools.mode-areas .btn[data-action=draw],.map-tools.mode-draw .btn[data-action=areas]{padding:0 10px}
   .map-tools.mode-areas .btn[data-action=draw] span,.map-tools.mode-draw .btn[data-action=areas] span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 }
+/* A panel view gives the card the whole page: it fills it, and the view's own setting draws it without a frame. The view
+   grows with what is in it, so the card is also never taller than the window under Home Assistant's top bar: else open
+   Settings would make it taller, and the page with it. */
+@container fp400 (min-width:761px){ha-card.panel{max-width:none;margin:0;height:100%;max-height:calc(100dvh - var(--header-height,56px))}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(pointer:coarse){.shortcut{display:none}.legend .touch-tip{display:block}}
 @media(max-width:760px){
   :host{height:auto}
-  ha-card{display:block;height:auto;margin:0;overflow:clip}
-  header{min-height:56px;padding:8px 6px 8px 16px}
-  h1{flex-shrink:0;font-size:18px;overflow:visible}
-  .header-actions{flex:1 1 0;justify-content:flex-end}
-  .live-note{right:8px;width:calc(100% - 16px)}
-  .live{height:auto;min-height:30px;max-width:none;min-width:0;padding:4px 10px;border-radius:15px;font-size:12px;line-height:1.25;white-space:normal}
-  .live span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-  .main{display:block;padding:0 8px 8px}
-  .canvas-panel{border-radius:12px}
-  .map-wrap{flex:none;height:56vh;min-height:340px;max-height:540px}
-  .map-top{top:8px;left:8px;right:8px}
-  .map-zoom{right:8px;bottom:8px}
-  .map-zoom .icon-btn{width:36px;height:36px}
-  .legend{left:8px;right:56px;bottom:8px;width:auto}
-  ha-card.settings-open .canvas-panel{display:none}
-  .sidebar{overflow:visible;gap:18px;padding:16px 2px 4px}
-  .sidebar.show-settings{padding-bottom:4px}
-  .sidebar.show-settings::after{content:none}
-  .sidebar.has-target .inspector{order:-1}
-  .zone-row{min-height:54px;padding:8px 12px}
-  .zone-row strong{font-size:15px}
-  .savebar{position:sticky;bottom:0;z-index:5;margin:12px -8px -8px;border-radius:16px 16px 0 0;box-shadow:0 -6px 22px rgba(0,0,0,.3)}
-  .savebar[data-state=changes]{flex-direction:row;align-items:center;flex-wrap:wrap}
-  .savebar[data-state=changes] .savebar-text{flex:1;min-width:160px}
-  .savebar .footer-actions{flex:1 0 100%}
-  .shortcut{display:none}
-}
+${NARROW}}
+@container fp400 (max-width:760px){
+${NARROW}}
 `;
 
 export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
@@ -885,14 +915,18 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(this.mqttFailedKey||!this._hass?.connection?.subscribeMessage)return tr('Live MQTT is unavailable. Check the HA MQTT integration or enable these entities: {names}.',{names});
         return null;
     }
-    connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted){this.offCheck();this.renderLive();this.renderBar();this.applyTheme();}},1000);if(this.mounted)this.resizeObs?.observe(this.svg);this.listenOutside(true);void this.ensureTrackingSubscription();}
+    connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted){this.offCheck();this.renderLive();this.renderBar();this.applyTheme();}},1000);if(this.mounted){this.resizeObs?.observe(this.svg);this.applyTheme();}this.listenOutside(true);void this.ensureTrackingSubscription();}
     disconnectedCallback(){clearInterval(this.clock);this.clock=null;clearTimeout(this.learnTimer);this.learnArmed=false;clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.resizeObs?.disconnect();this.listenOutside(false);this.stopTrackingSubscription();}
     // Esc still reaches the card when a click on it left the keyboard focus nowhere (on a plain part of the card, or on a
     // control that was drawn anew), until something else is used (F3). The arrows do not: there they scroll the page.
+    // A press anywhere else on the page closes what floats over the card: the Live note, the map key and the extra buttons.
     listenOutside(on){
         const doc=globalThis.document;if(!doc?.addEventListener)return;
         this.outside??={
-            pointerdown:e=>{this.lastUsed=e.composedPath().includes(this);this.refocus=null;},
+            pointerdown:e=>{
+                const inside=e.composedPath().includes(this);this.lastUsed=inside;this.refocus=null;
+                if(!inside&&this.mounted){if(this.liveOpen){this.liveOpen=false;this.renderLive();}if(this.legendOpen||this.moreOpen){this.legendOpen=false;this.moreOpen=false;this.renderButtons();}}
+            },
             focusin:e=>{this.lastUsed=e.composedPath().includes(this);this.refocus=null;},
             keydown:e=>{if(e.key==='Escape'&&this.lastUsed&&!e.defaultPrevented&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.composedPath().includes(this)&&this.focusNowhere())this.keyDown(e,true);},
         };
@@ -961,17 +995,17 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.shadowRoot.addEventListener('focusout',e=>{if(!e.relatedTarget||!this.shadowRoot.contains(e.relatedTarget))this.focusFrom=null;});
         this.build();
     }
-    // True on a phone-sized screen, where the panels sit below the map.
-    narrow(){return Boolean(globalThis.matchMedia?.('(max-width: 760px)').matches);}
+    // True on a phone-sized screen or in a card as narrow as one, where the panels sit below the map (NARROW).
+    narrow(){const w=this.getBoundingClientRect?.().width;return (w>0&&w<=760)||Boolean(globalThis.matchMedia?.('(max-width: 760px)').matches);}
     // The card in the current language. Built again when the Home Assistant language changes; the last message stays.
     build(){
         const message=this.noticed&&this.shadowRoot.querySelector('#message'),u=this.uid;
-        this.builtIn=language;this.resizeObs?.disconnect();this.fontFamily=null;this.patternKey=null;this.themeBg=null;this.touches=new Map();this.pinch=null;
+        this.builtIn=language;this.resizeObs?.disconnect();this.fontFamily=null;this.patternKey=null;this.themeKey=null;this.touches=new Map();this.pinch=null;
         this.coarse=Boolean(globalThis.matchMedia?.('(pointer: coarse)').matches);
         this.shadowRoot.innerHTML=`<style>${STYLE}</style><ha-card>
 <header><h1>${tr('Room zones')}</h1><div class="header-actions"><button class="live" id="live" type="button" aria-expanded="false" aria-controls="live-note" disabled><i></i><span>${tr('Connecting')}</span>${maskIcon('help',14)}</button><button class="icon-btn" data-action="settings" aria-label="${tr('Sensor settings')}" title="${tr('Settings')}">${maskIcon('settings',22)}</button></div><div class="live-note" id="live-note" hidden></div></header>
 <div id="tracking-help" class="tracking-help" hidden></div>
-<div class="main"><section class="canvas-panel"><div class="map-wrap"><div class="map-canvas"><svg class="map" tabindex="0" aria-label="${tr('Room map. Drag empty space to pan, wheel to zoom, drag a zone to move it, drag corners to resize, click a dot to inspect a target.')}" role="img"><defs><pattern id="${u}-small" width="50" height="50" patternUnits="userSpaceOnUse"><path class="grid-minor" d="M 50 0 L 0 0 0 50" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern><pattern id="${u}-large" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#${u}-small)"/><path class="grid-major" d="M 100 0 L 0 0 0 100" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern><radialGradient id="${u}-cone" cx="0" cy="0" r="1000" gradientUnits="userSpaceOnUse"><stop offset="0" class="cone-a"/><stop offset="1" class="cone-b"/></radialGradient><clipPath id="${u}-range"><rect id="range" x="-400" y="-1000" width="800" height="1050"/></clipPath><clipPath id="${u}-range-local"><rect id="range-local" x="-400" y="-1000" width="800" height="1050"/></clipPath></defs><defs id="dyn-defs"></defs><rect class="map-bg" x="-3000" y="-3000" width="6000" height="6000"/><rect x="-3000" y="-3000" width="6000" height="6000" fill="url(#${u}-large)" clip-path="url(#${u}-range)"/><g id="sensor-frame"><path id="view-cone" d="M 0 0 L -1143 -2000 L 1143 -2000 Z" fill="url(#${u}-cone)" clip-path="url(#${u}-range-local)"/><g id="areas"></g><path id="range-outline" class="range-outline" d="" vector-effect="non-scaling-stroke"/></g><g id="zones"></g><g id="sensor"></g><g id="targets"></g><g id="pending-areas"></g></svg></div><div class="ruler-y" id="ruler-y"></div><div class="ruler-x" id="ruler-x"></div>
+<div class="main"><section class="canvas-panel"><div class="map-wrap"><div class="map-canvas"><svg class="map" tabindex="0" aria-label="${tr('Room map. Drag empty space to pan, wheel to zoom, drag a zone to move it, drag corners to resize, click a dot to inspect a target.')}" role="img"><defs><pattern id="${u}-small" width="50" height="50" patternUnits="userSpaceOnUse"><path class="grid-minor" d="M 50 0 L 0 0 0 50" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern><pattern id="${u}-large" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#${u}-small)"/><path class="grid-major" d="M 100 0 L 0 0 0 100" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern><radialGradient id="${u}-cone" cx="0" cy="0" r="1000" gradientUnits="userSpaceOnUse"><stop offset="0" class="cone-a"/><stop offset="1" class="cone-b"/></radialGradient><clipPath id="${u}-range"><rect id="range" x="-400" y="-1000" width="800" height="1050"/></clipPath><clipPath id="${u}-range-local"><rect id="range-local" x="-400" y="-1000" width="800" height="1050"/></clipPath></defs><defs id="dyn-defs"></defs><rect class="map-bg" x="-3000" y="-3000" width="6000" height="6000"/><rect x="-3000" y="-3000" width="6000" height="6000" fill="url(#${u}-large)" clip-path="url(#${u}-range)"/><g id="sensor-frame"><path id="view-cone" d="M 0 0 L -3464 -2000 L 3464 -2000 Z" fill="url(#${u}-cone)" clip-path="url(#${u}-range-local)"/><g id="areas"></g><path id="range-outline" class="range-outline" d="" vector-effect="non-scaling-stroke"/></g><g id="zones"></g><g id="sensor"></g><g id="targets"></g><g id="pending-areas"></g></svg></div><div class="ruler-y" id="ruler-y"></div><div class="ruler-x" id="ruler-x"></div>
 <div class="map-top"><div class="map-tools"><button class="btn zone-switch" data-action="zone-mode" aria-label="${tr('Switch zone type')}">${icon('swap')}<span>${tr('Software zones')}</span></button><button class="btn tonal" data-action="draw">${icon('plus')}<span>${tr('Draw zone')}</span></button><button class="btn" data-action="areas">${icon('areas')}<span>${tr('Areas')}</span></button><label class="snap-wrap" title="${tr('Snap')}"><select class="snap-select" id="snap" aria-label="${tr('Grid snap')}"><option value="50">${tr('0.5 m grid')}</option><option value="10">${tr('0.1 m grid')}</option><option value="0">${tr('Free draw')}</option></select></label><button class="btn more" data-action="more" aria-label="${tr('More')}" title="${tr('More')}" aria-expanded="false">${icon('more')}</button></div><div class="map-hint" id="map-hint">${tr('Drag the grid to pan · wheel to zoom · click a zone to select')}</div></div>
 <div class="map-empty" id="map-empty" hidden><button class="btn primary" data-action="draw-first">${icon('plus',20)}<span>${tr('Draw zone')}</span></button></div>
 <div class="map-zoom"><button class="icon-btn" data-action="zoom-in" aria-label="${tr('Zoom in')}" title="${tr('Zoom in')}">${icon('zoomIn')}</button><button class="icon-btn" data-action="zoom-out" aria-label="${tr('Zoom out')}" title="${tr('Zoom out')}">${icon('zoomOut')}</button><button class="icon-btn" data-action="fit" aria-label="${tr('Fit')}" title="${tr('Fit')}">${icon('fit')}</button><span class="sep"></span><button class="icon-btn" data-action="legend" aria-label="${tr('Map key')}" title="${tr('Map key')}" aria-expanded="false">${icon('help')}</button></div>
@@ -992,7 +1026,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.svg.addEventListener('pointerover',e=>{if(e.pointerType==='pen')this.usePen(true);});
         this.svg.addEventListener('focus',()=>{if(Date.now()-(this.pointerAt??0)>300)this.svg.classList.remove('by-pointer');});
         // Labels, handles and dots are sized in screen pixels, so a new size redraws the map, not just the rulers.
-        if(globalThis.ResizeObserver)(this.resizeObs??=new ResizeObserver(entries=>{const r=entries.at(-1)?.contentRect;if(r)this.svgSize={w:r.width,h:r.height};this.renderMap();this.renderLive();})).observe(this.svg);
+        if(globalThis.ResizeObserver)(this.resizeObs??=new ResizeObserver(entries=>{const r=entries.at(-1)?.contentRect,wider=r&&(r.width!==this.svgSize?.w||!this.shadowRoot.querySelector('.map-wrap')?.style.getPropertyValue('--map-h'));if(r)this.svgSize={w:r.width,h:r.height};if(wider)this.mapHeight();this.renderMap();this.renderLive();})).observe(this.svg);
         // The Live pill tells why positions are missing on a tap too, as a hover tooltip never shows on touch (F16). Another
         // tap, a tap anywhere else or Esc closes it.
         const live=this.shadowRoot.querySelector('#live');this.liveOpen=false;
@@ -1001,12 +1035,25 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.shadowRoot.querySelector('ha-card').addEventListener('keydown',e=>{if(e.key==='Escape'&&this.liveOpen){e.stopPropagation();this.liveOpen=false;this.renderLive();}},true);
         this.render();this.applyTheme();
     }
-    // A light Home Assistant theme gets darker accents where the pale ones would vanish on white.
+    // A light Home Assistant theme gets darker accents where the pale ones would vanish on white. Run by the clock too.
     applyTheme(){
         const card=this.shadowRoot?.querySelector?.('ha-card');if(!globalThis.Element||!(card instanceof globalThis.Element))return;
-        const bg=getComputedStyle(card).backgroundColor;if(bg===this.themeBg)return;this.themeBg=bg;
-        const n=(bg.match(/[\d.]+/g)??[]).map(Number),scale=bg.startsWith('color(')?255:1,[r=0,g=0,b=0]=n.slice(0,3).map(v=>v*scale),alpha=n.length>3?n[3]:1;
-        const light=alpha>.5&&(.2126*r+.7152*g+.0722*b)/255>.6;
+        // Home Assistant's panel view (one card on the whole page) is the only one that sets this: the card fills the page.
+        const panel=getComputedStyle(this).getPropertyValue('--restore-card-border-radius').trim()!=='';
+        if(card.classList.contains('panel')!==panel)card.classList.toggle('panel',panel);
+        const style=getComputedStyle(card),bg=style.backgroundColor,color=style.color,key=`${bg}|${color}`;if(key===this.themeKey)return;this.themeKey=key;
+        // Dark text means a light theme. Told by the text, as a see-through card colour says little about what is behind it;
+        // a canvas reads any colour the browser knows (oklch() too). Without one, the card colour decides.
+        let light=null;
+        const ctx=this.themeCtx??=globalThis.document?.createElement?.('canvas')?.getContext?.('2d',{willReadFrequently:true})??null;
+        if(ctx){
+            ctx.clearRect(0,0,1,1);ctx.fillStyle='rgba(0,0,0,0)';ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+            const [r,g,b,a]=ctx.getImageData(0,0,1,1).data;if(a>0)light=(.2126*r+.7152*g+.0722*b)/255<.5;
+        }
+        if(light===null){
+            const n=(bg.match(/[\d.]+/g)??[]).map(Number),scale=bg.startsWith('color(')?255:1,[r=0,g=0,b=0]=n.slice(0,3).map(v=>v*scale),alpha=n.length>3?n[3]:1;
+            light=alpha>.5&&(.2126*r+.7152*g+.0722*b)/255>.6;
+        }
         if(card.classList.contains('light')!==light){card.classList.toggle('light',light);this.patternKey=null;this.renderAreas();}
     }
     // Text width for the map's name labels.
@@ -1021,9 +1068,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         // The map turn is kept with the sensor (converter 0.3+), so every dashboard shows the room the same way.
         const mounting=this.state('select','installation_mode'),limits=mapLimits(mounting),gridY0=gridStart(mounting);
         if(gridY0!==this.gridY0){this.gridY0=gridY0;changed=true;}
-        if(limits!==this.limits){this.limits=limits;if(this.firstFit)this.view=fitView(this.mapPoints(),this.rotation,limits);changed=true;}
+        if(limits!==this.limits){this.limits=limits;if(this.firstFit)this.fitMap();changed=true;}
         const turned=Number(this.state('number','map_rotation')),rotation=Number.isFinite(turned)&&Math.abs(turned)<=180?turned:0;
-        if(rotation!==this.rotation){this.rotation=rotation;if(this.firstFit)this.view=fitView(this.mapPoints(),rotation,this.limits);changed=true;}
+        if(rotation!==this.rotation){this.rotation=rotation;if(this.firstFit)this.fitMap();changed=true;}
         for(let id=1;id<=8;id++){
             const raw=this.state('text',this.zoneKey(id,'config'));
             if(raw===undefined || ['unknown','unavailable'].includes(raw))continue;
@@ -1048,7 +1095,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         }
         if(!this.firstFit && this.zonesKnown){
             const note=this.deviceNote??this.offNote();this.offShown=this.deviceNote?null:note;
-            this.firstFit=true;this.lastProblem=null;this.view=fitView(this.mapPoints(),this.rotation,this.limits);this.selected=null;changed=true;this.notice(note??tr('All changes are saved.'),note?'error':'');
+            this.firstFit=true;this.lastProblem=null;this.fitMap();this.selected=null;changed=true;this.notice(note??tr('All changes are saved.'),note?'error':'');
         }else this.offCheck();
         const areas=Object.keys(AREAS).map(t=>`${this.areaMask(t)}${this.areaReady(t)}${this.available('text',`${t}_zone_remove`)}`).join();
         if(areas!==this.lastAreas){this.lastAreas=areas;changed=true;}
@@ -1093,7 +1140,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(['fit','zoom-in','zoom-out','close-target'].includes(action)){
             if(action==='close-target')this.target=null;
             // Fit frames the room; pressed again straight away, it shows every ignore spot and doorway too.
-            else if(action==='fit'){const all=Boolean(this.fitted&&!this.fitted.all&&['x','y','width','height'].every(key=>this.fitted.view[key]===this.view[key]));this.view=fitView(this.mapPoints(all),this.rotation,this.limits);this.fitted={view:this.view,all};}
+            else if(action==='fit'){const all=Boolean(this.fitted&&!this.fitted.all&&['x','y','width','height'].every(key=>this.fitted.view[key]===this.view[key]));this.fitted={view:this.fitMap(all),all};}
             else this.zoomAt(action==='zoom-in'?.8:1.25);
             this.render();return;
         }
@@ -1119,6 +1166,20 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         else if(action==='ignore-target')this.ignoreSpot();
         else if(action==='delete'&&this.selected){if(this.native&&!this.nativeEditable(this.selected))return;if(this.mode==='native-paint')this.mode='select';this.mark(this.selected,null);this.notice(this.dirty.has(this.selected)?tr('Zone marked for removal. Save to apply, or Discard to undo.'):tr('New zone removed.'));}
         this.render();
+    }
+    // The view around the room (or everything, see mapPoints).
+    fitMap(all=false){
+        const v=this.view=this.fitShape=fitView(this.mapPoints(all),this.rotation,this.limits);
+        this.mapHeight();
+        return v;
+    }
+    // On a phone the map gets as tall as the fitted view needs, up to 56% of the screen, so its spare height is not an empty
+    // band above the room. It is set when the map is fitted, and again when the map gets its width (Home Assistant often
+    // fits it before the card is on screen), but only while the view is still the fitted one: zoom and pan never make it jump.
+    mapHeight(){
+        const v=this.fitShape,wrap=this.shadowRoot?.querySelector?.('.map-wrap'),w=this.svg?.getBoundingClientRect?.().width;
+        if(!v||this.view!==v||!wrap?.style||!(w>0)||!this.narrow())return;
+        wrap.style.setProperty('--map-h',`${Math.round(clamp(w*v.height/v.width+(this.limits===CEILING_LIMITS?0:RULER_PAD)+MAP_TOP,300,.56*(globalThis.innerHeight||0)))}px`);
     }
     // Everything worth showing, in map coordinates. Outside-room cells are not part of the room, so they don't widen the view.
     // Ignore spots and doorways around a room can reach far past it, so they only count up to 0.5 m beyond the zones,
@@ -1424,9 +1485,11 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     px(){const a=this.svg?.getScreenCTM?.()?.a;return a>0&&Number.isFinite(a)?1/a:this.view.width/700;}
     setViewBox(){
         const v=this.view,l=this.limits,size=this.svgSize;
-        // On a wall a strip below the range is left for the ruler, so it never sits on a zone at the sensor.
-        const pad=l!==CEILING_LIMITS&&size?.w>0&&size?.h>0?26/Math.min(size.w/v.width,size.h/v.height):0;
-        this.svg.setAttribute('viewBox',`${v.x} ${-v.y-v.height} ${v.width} ${v.height+pad}`);
+        // On a wall a strip below the range is left for the ruler, so it never sits on a zone at the sensor, and on any map a
+        // strip at the top for the buttons that float over it, so they never hide the far wall. Both are screen pixels.
+        const bottom=l===CEILING_LIMITS?0:RULER_PAD,s=size?.w>0&&size?.h>MAP_TOP+bottom?Math.min(size.w/v.width,(size.h-bottom-MAP_TOP)/v.height):0;
+        const pad=s?bottom/s:0,padTop=s?MAP_TOP/s:0;
+        this.svg.setAttribute('viewBox',`${v.x} ${-v.y-v.height-padTop} ${v.width} ${v.height+pad+padTop}`);
     }
     // Zoom in and Zoom out turn off at their limits, and on again once the view moves away from them (F8). The keyboard
     // moves on to the other one rather than to nowhere.
@@ -1488,6 +1551,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     }
     // A zone's name on the map: a tag at its top-left corner, solid when someone is in it, with size and state when it matters.
     zoneLabel(id,z,cls,c,anchor,width,height,by,count,dirty,selected,k){
+        // A zone turned a quarter or half way round: its corner on the top left of the screen is another one now, and a
+        // quarter turn swaps its width and height on screen.
+        const square=by%90===0&&by%360!==0,box=[[0,0],[width,0],[width,height],[0,height]].map(([dx,dy])=>{const a=by*Math.PI/180,x=anchor.x+dx,y=anchor.y+dy;return {x:x*Math.cos(a)-y*Math.sin(a),y:x*Math.sin(a)+y*Math.cos(a)};});
+        if(square&&by%180!==0)[width,height]=[height,width];
         const h=22*k,pad=8*k,font=12.5*k,occupied=cls.includes(' occ'),icon=occupied?16*k:0;
         const tail=count>1?String(count):'',tailW=tail?this.measure(tail,12,700)*k+5*k:0;
         // A tiny zone gets no name (its colour and the list say which it is), only the person tag while someone is in it.
@@ -1497,9 +1564,11 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         let name=tiny?'':z.name||defaultName(id);
         if(this.measure(name)*k>room){while(name.length>1&&this.measure(`${name}…`)*k>room)name=name.slice(0,-1);name=`${name.trimEnd()}…`;}
         const w=name?this.measure(name)*k+2*pad+icon+tailW:2*pad+icon+tailW-4*k;
-        // A turned zone gets its tag on the turned corner, still upright.
+        // A turned zone gets its tag on the turned corner, still upright: inside the zone on the top left when it is turned
+        // by quarters, else at its own top-left corner.
         let x=anchor.x+6*k,y=anchor.y+6*k;
-        if(by){const a=-by*Math.PI/180,px=anchor.x,py=anchor.y,cx=px*Math.cos(a)+py*Math.sin(a),cy=-px*Math.sin(a)+py*Math.cos(a);x=cx+4*k;y=cy+4*k;}
+        if(square){x=Math.min(...box.map(p=>p.x))+6*k;y=Math.min(...box.map(p=>p.y))+6*k;}
+        else if(by){x=box[0].x+4*k;y=box[0].y+4*k;}
         const r=6*k,pill=`M${x+r} ${y}H${x+w-r}A${r} ${r} 0 0 1 ${x+w} ${y+r}V${y+h-r}A${r} ${r} 0 0 1 ${x+w-r} ${y+h}H${x+r}A${r} ${r} 0 0 1 ${x} ${y+h-r}V${y+r}A${r} ${r} 0 0 1 ${x+r} ${y}Z`;
         const person=occupied?`<g transform="translate(${x+pad-2*k} ${y+4*k}) scale(${14*k/24})"><path class="pill-icon" d="M12 3.8a3.6 3.6 0 1 1 0 7.2a3.6 3.6 0 1 1 0-7.2M5 20.5v-.6a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v.6"/></g>`:'';
         // Size and 'unsaved' only where they fit inside the zone, under its tag; the side panel always has them.
@@ -1512,7 +1581,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const editing=this.mode==='areas',u=this.uid,light=Boolean(this.shadowRoot.querySelector('ha-card')?.classList?.contains('light')),key=`${Math.round(k*50)} ${editing} ${light}`;if(key===this.patternKey)return;this.patternKey=key;
         const hatch=(id,color,angle,bg,line,gap)=>`<pattern id="${u}-${id}" width="${gap*k}" height="${gap*k}" patternUnits="userSpaceOnUse" patternTransform="rotate(${angle})"><rect width="${gap*k}" height="${gap*k}" fill="${color}" fill-opacity="${bg}"/><rect x="0" y="0" width="${1.4*k}" height="${gap*k}" fill="${color}" fill-opacity="${line}"/></pattern>`;
         setHtml(this.shadowRoot.querySelector('#dyn-defs'),
-            hatch('interference',AREAS.interference.color,45,editing?.12:.05,editing?.7:.3,editing?6:9)+
+            // At rest a ring of ignore spots round a room stays a quiet texture, not the loudest thing on the map.
+            hatch('interference',AREAS.interference.color,45,editing?.12:.05,editing?.7:.18,editing?6:9)+
             hatch('entry_exit',light?'#c28a00':AREAS.entry_exit.color,-45,editing?.16:.12,editing?.75:light?.6:.4,editing?6:9)+
             hatch('edge',AREAS.edge.color,45,editing?.2:0,editing?.4:0,7));
     }
@@ -1829,11 +1899,15 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         setHtml(areasBtn,this.mode==='areas'?`${icon('check')}<span>${tr('Done')}</span>`:`${icon('areas')}<span>${tr('Areas')}</span>`);
         const empty=root.querySelector('#map-empty');
         empty.hidden=!(this.mode==='select'&&this.target===null&&!drawBtn.disabled&&this.zonesKnown&&!Object.values(this.drafts).some(Boolean));
+        // The big Draw zone in an empty room is the only one on show.
+        drawBtn.hidden=!empty.hidden&&this.mode==='select';
         const legend=root.querySelector('#legend'),legendBtn=root.querySelector('[data-action="legend"]');
         legend.hidden=!this.legendOpen;legendBtn.classList.toggle('active',Boolean(this.legendOpen));legendBtn.setAttribute('aria-expanded',String(Boolean(this.legendOpen)));
         root.querySelector('header [data-action="settings"]').classList.toggle('active',this.panel==='settings');
         root.querySelector('ha-card').classList.toggle('settings-open',this.panel==='settings');
         root.querySelector('.sidebar').classList.toggle('show-settings',this.panel==='settings');
+        // On a phone the area panel (types, Paint and Erase) comes first while painting, right under the map.
+        root.querySelector('.sidebar').classList.toggle('areas-open',this.mode==='areas');
         this.svg.setAttribute('aria-label',this.native?tr('Room map. Drag empty space to pan, wheel to zoom, select a sensor zone and choose Paint or Erase to edit its cells.'):tr('Room map. Drag empty space to pan, wheel to zoom, drag a zone to move it, drag corners to resize, click a dot to inspect a target.'));
         root.querySelector('.legend .shortcut').textContent=this.native?tr('Esc cancels'):tr('Arrow keys nudge · Esc cancels');
         // On a touch screen two fingers zoom, not a wheel (F5); the map key says so in place of the keyboard tips. One part

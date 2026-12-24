@@ -17,9 +17,19 @@ import '../dist/fp400-zone-card.js';
 // off=<n,n> (these software zone configurations are turned off in Home Assistant) · nopeople (no people_only: converter 0.6)
 // window.__sim.turnOn(n) turns software zone n's configuration on again
 // ring (ignore spots on every cell but x -2..2.5 m, y 0..4 m, as on the real room of the 2026-12-24 review)
+// panel (Home Assistant's panel view next to its sidebar: a 256 px sidebar, a 56 px top bar, and under it the view as Home
+// Assistant lays it out: a flex row at least as tall as the rest of the window that grows with what is in it, a flex column
+// in that, and hui-panel-view (here main) as tall as the column, setting its variables on the card)
+// width=<px> (the card in a dashboard column that wide)
 const params=new URLSearchParams(location.search),old=params.has('oldconv'),mqtt=params.has('mqtt');
 const device=params.get('prefix')??'0x54ef440000000001',card=document.querySelector('fp400-zone-card'),states={};
 if(params.has('phone'))document.querySelector('main').className='phone';
+if(params.has('panel')){
+    const style=document.createElement('style'),main=document.querySelector('main'),view=document.createElement('div');
+    style.textContent='body{padding:0 0 0 256px}.preview-note{box-sizing:border-box;height:56px;max-width:none;margin:0}.ha-view{display:flex;min-height:calc(100vh - 56px)}.ha-view>div{display:flex;flex-direction:column;flex:1 1 100%;min-width:0}main{display:block;height:100%;--restore-card-border-radius:12px;--ha-card-border-radius:0;--ha-card-border-width:0}';
+    document.head.append(style);view.className='ha-view';view.innerHTML='<div></div>';main.replaceWith(view);view.firstChild.append(main);
+}
+if(params.has('width'))Object.assign(document.querySelector('main').style,{maxWidth:`${Number(params.get('width'))}px`,margin:'auto'});
 // Entity IDs, and the Zigbee2MQTT key behind each one (what the registry's unique ID says).
 const idOf={},keyOf={},ieee='0x54ef440000000001',base=params.get('base')??'zigbee2mqtt',other=params.get('other');
 if(params.has('renamed'))for(const [d,k,n] of [['text','software_zone_1_config','kitchen_zone_configuration'],['binary_sensor','software_zone_1_occupancy','kitchen_occupancy'],['binary_sensor','software_zone_1_available','kitchen_tracking_available'],['sensor','software_zone_1_count','kitchen_people'],['sensor','software_zone_1_activity','kitchen_activity']])idOf[`${d}.${k}`]=`${d}.kitchen_fp400_${n}`;

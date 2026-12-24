@@ -38,6 +38,17 @@ async function open(query = '', options = {}) {
     return page;
 }
 const btn = (page, action) => page.locator(`fp400-zone-card [data-action="${action}"]`);
+// The card as it first shows: loaded and fitted to the room, without the fixed view open() sets.
+async function openFit(query = '', options = {}) {
+    const page = await browser.newPage({viewport: {width: 1440, height: 900}, ...options});
+    page.errors = [];
+    page.on('pageerror', e => page.errors.push(String(e)));
+    page.on('console', m => { if (m.type() === 'error') page.errors.push(m.text()); });
+    await page.goto(BASE + query);
+    await page.waitForFunction(() => { const c = document.querySelector('fp400-zone-card'); return c?.loaded?.size === 8 && c.firstFit; });
+    await page.waitForTimeout(300);
+    return page;
+}
 async function screen(page, x, y) {
     return page.evaluate(([x, y]) => {
         const svg = document.querySelector('fp400-zone-card').shadowRoot.querySelector('svg');
@@ -983,7 +994,7 @@ const scenarios = {
         await slowClick(btn(only,'zone-mode'),only);
         check('OM9 and software zones are still one click away',await kind(only)==='Software zones'&&/blank canvas/.test(await only.locator('fp400-zone-card #zone-list').textContent()));
         await only.evaluate(()=>{const c=document.querySelector('fp400-zone-card');c.view={x:-400,y:-50,width:800,height:900};c.render();});
-        await btn(only,'draw').click();await drag(only,[-300,300],[-100,500]);
+        await btn(only,'draw-first').click();await drag(only,[-300,300],[-100,500]); // an empty room has one Draw zone button, the big one (L18)
         check('OM10 drawing the first software zone there works',await first(only)==='Zone 1'&&await btn(only,'zone-mode').isDisabled());
         noErrors('OM11',only);await only.close();
     },
@@ -1391,6 +1402,8 @@ const scenarios = {
     },
     async TOUCH() { // F5/L1: on a phone one finger scrolls the page past the map, a tap picks, the selected zone drags, two fingers zoom
         const page = await open('?phone=1&latency=50', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+        // The phone map is only as tall as the room now (L10), so the card alone fits this screen: give the page more to scroll.
+        await page.evaluate(() => { document.body.style.paddingBottom = '600px'; });
         const f = await fingers(page);
         const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {scroll: Math.round(scrollY), selected: c.selected, target: c.target, dirty: c.dirty.size, mode: c.mode, desk: c.drafts[1], bed: c.drafts[2], new: c.drafts[3], view: {...c.view}, drag: c.drag?.kind ?? null, pinch: Boolean(c.pinch)}; });
         const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -1441,7 +1454,7 @@ const scenarios = {
         v = await look();
         check('TOUCH10 the finger left after a pinch moves neither the page nor the map', v.scroll === 0 && same(v.view, spread) && spread.width < zoomed.width && same(v.bed, resized), {spread, v});
         await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -400, y: -50, width: 800, height: 900}; c.render(); });
-        p = await screen(page, 300, 600); // empty grid
+        p = await screen(page, -300, 600); // empty grid (left of Bed, which the swipes above moved up there on the shorter phone map)
         await f.swipe([p.x, p.y], [p.x, p.y - 150]);
         check('TOUCH11 and the next one-finger swipe scrolls the page again', (await look()).scroll > 0, await look());
         await scrollTop(page);
@@ -1659,6 +1672,186 @@ const scenarios = {
         v = await look();
         check('FOCUS13 once the page was used elsewhere, keys leave the card alone', JSON.stringify(v.bed) === JSON.stringify(moved), {moved, v});
         noErrors('FOCUS14', page); await page.close();
+    },
+    // Review 2026-12-24 (look): the owner's panel view at 2276 x 1300, narrow dashboard columns, his iPhone, themes and tags.
+    async LOOKPANEL() { // L1 L2 L3 L4 L5 L9 L14 L15: a panel view gives the card the whole page, and nothing pokes out of it
+        for (const [w, h] of [[2276, 1300], [1280, 900]]) {
+            const page = await openFit('?panel&mqtt&admin&ring&latency=50&tick=600000', {viewport: {width: w, height: h}});
+            const box = () => page.evaluate(() => {
+                const c = document.querySelector('fp400-zone-card'), r = c.shadowRoot, R = e => { const b = e.getBoundingClientRect(); return {x: b.x, y: b.y, w: b.width, h: b.height, bottom: b.bottom}; }, sb = r.querySelector('.sidebar');
+                return {card: R(r.querySelector('ha-card')), parent: R(c.parentElement), page: document.documentElement.scrollHeight, window: innerHeight, side: [sb.scrollWidth, sb.clientWidth],
+                    bar: R(r.querySelector('#savebar')), inspector: R(r.querySelector('#inspector')), state: r.querySelector('#savebar').dataset.state};
+            });
+            const tag = `at ${w} x ${h}`;
+            let b = await box();
+            check(`LOOKPANEL1 (L1) ${tag} the card fills the panel view, not a 1440 px slab`, Math.abs(b.card.w - b.parent.w) < 1 && Math.abs(b.card.h - b.parent.h) < 1 && Math.abs(b.card.x - b.parent.x) < 1, b);
+            check(`LOOKPANEL2 (L2) ${tag} the page is no taller than the window`, b.page === b.window, b);
+            await page.locator('fp400-zone-card .zone-row').first().click(); await page.waitForTimeout(200);
+            b = await box();
+            check(`LOOKPANEL3 (L3) ${tag} with a zone picked the side panel has no sideways scroll`, b.side[0] === b.side[1] && b.page === b.window, b);
+            const name = page.locator('fp400-zone-card #inspector input[data-field="name"]');
+            await name.fill('Desk corner'); await name.press('Tab'); await page.waitForTimeout(300);
+            b = await box();
+            check(`LOOKPANEL4 (L4) ${tag} the save bar comes right under the zone details`, b.state === 'changes' && b.bar.y - b.inspector.bottom >= 0 && b.bar.y - b.inspector.bottom < 40 && b.page === b.window, b);
+            await btn(page, 'discard').click();
+            await page.locator('fp400-zone-card header [data-action="settings"]').click(); await page.waitForTimeout(300);
+            b = await box();
+            check(`LOOKPANEL5 (L2) ${tag} with Settings open the page is still no taller than the window`, b.page === b.window, b);
+            const scrolled = await page.evaluate(() => { const s = document.querySelector('fp400-zone-card').shadowRoot.querySelector('.sidebar'); s.scrollTop = 1e5; return s.scrollTop; });
+            check(`LOOKPANEL6 (L4) ${tag} and the settings still scroll inside the side panel`, scrolled > 0, scrolled);
+            await page.locator('fp400-zone-card header [data-action="settings"]').click();
+            if (w === 2276) {
+                const looks = await page.evaluate(() => {
+                    const c = document.querySelector('fp400-zone-card'), r = c.shadowRoot, weight = s => getComputedStyle(r.querySelector(s)).fontWeight;
+                    const svg = r.querySelector('svg.map'), m = svg.getScreenCTM(), v = c.view, top = r.querySelector('.map-tools').getBoundingClientRect(), s = svg.getBoundingClientRect();
+                    const cone = r.querySelector('#view-cone'), p = svg.createSVGPoint(); p.x = 200 * Math.sin(55 * Math.PI / 180); p.y = -200 * Math.cos(55 * Math.PI / 180);
+                    const hatch = r.querySelector(`#dyn-defs pattern[id$="-interference"] rect:nth-of-type(2)`).getAttribute('fill-opacity');
+                    return {weights: ['h1', '.section-title', '.zone-row strong'].map(weight), viewTop: m.f - m.d * (v.y + v.height), toolsBottom: top.bottom, sensor: m.f, svgBottom: s.bottom,
+                        cone55: cone.isPointInFill(p), coneStop: getComputedStyle(r.querySelector('.cone-a')).stopOpacity, hatch};
+                });
+                check('LOOKPANEL7 (L14) titles and zone names use Home Assistant\'s medium weight, not bold', looks.weights.every(x => x === '500'), looks.weights);
+                check('LOOKPANEL8 (L9) the whole fitted view lies below the floating buttons', looks.viewTop >= looks.toolsBottom, looks);
+                check('LOOKPANEL9 (L15) the view wedge covers where the sensor reports people (55° off its axis), softly', looks.cone55 && Number(looks.coneStop) <= 0.05, looks);
+                check('LOOKPANEL10 (L5) at rest the ring of ignore spots is a quiet hatch', looks.hatch === '0.18', looks.hatch);
+                await btn(page, 'areas').click();
+                const editing = await page.evaluate(() => document.querySelector('fp400-zone-card').shadowRoot.querySelector('#dyn-defs pattern[id$="-interference"] rect:nth-of-type(2)').getAttribute('fill-opacity'));
+                check('LOOKPANEL11 (L5) and strong again while painting areas', editing === '0.7', editing);
+                await btn(page, 'areas').click();
+            }
+            noErrors(`LOOKPANEL12 ${tag}`, page); await page.close();
+        }
+    },
+    async LOOKNARROW() { // L6: a card as narrow as a phone gets the phone layout on any screen; a wide one keeps its columns
+        for (const [query, viewport, narrow, what] of [['?width=500', {width: 1440, height: 900}, true, 'a 500 px dashboard column'], ['?width=400', {width: 1440, height: 900}, true, 'a 400 px column'],
+            ['?panel', {width: 900, height: 900}, true, 'a panel view in a 900 px window'], ['', {width: 1440, height: 900}, false, 'a 1440 px window'], ['?panel', {width: 2276, height: 1300}, false, 'a panel view at 2276 px']]) {
+            const page = await openFit(`${query}${query ? '&' : '?'}mqtt&admin&latency=50&tick=600000`, {viewport});
+            const v = await page.evaluate(() => {
+                const c = document.querySelector('fp400-zone-card'), r = c.shadowRoot, w = e => r.querySelector(e).getBoundingClientRect().width;
+                return {card: w('ha-card'), map: w('svg.map'), side: w('.sidebar'), main: getComputedStyle(r.querySelector('.main')).display, narrow: c.narrow(), open: r.querySelector('details.geo') ? r.querySelector('details.geo').open : null};
+            });
+            check(`LOOKNARROW (L6) ${what}: ${narrow ? 'the phone layout, the map as wide as the card' : 'the map beside the side panel'}`,
+                narrow ? v.main === 'block' && v.narrow && v.map >= v.card - 20 : v.main === 'grid' && !v.narrow && v.side === 300 && v.map > 600, v);
+            noErrors(`LOOKNARROW ${what}`, page); await page.close();
+        }
+    },
+    async LOOKPHONE() { // L7 L8 L10 L16: on a touch phone the map is as tall as the room, its corners are free, and floating notes behave
+        const phone = {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true};
+        let page = await openFit('?phone&mqtt&admin&ring&latency=50&tick=600000', phone);
+        let v = await page.evaluate(() => {
+            const c = document.querySelector('fp400-zone-card'), r = c.shadowRoot, d = a => getComputedStyle(r.querySelector(`.map-zoom [data-action="${a}"]`)).display;
+            const svg = r.querySelector('svg.map'), m = svg.getScreenCTM(), s = svg.getBoundingClientRect(), view = c.view;
+            return {zoom: ['zoom-in', 'zoom-out', 'fit', 'legend'].map(d), height: s.height, band: (m.f - m.d * (view.y + view.height)) - s.top, wide: m.a * view.width / s.width};
+        });
+        check('LOOKPHONE1 (L7) on a touch phone Zoom in and Zoom out step aside (two fingers zoom); Fit and the map key stay', v.zoom[0] === 'none' && v.zoom[1] === 'none' && v.zoom[2] !== 'none' && v.zoom[3] !== 'none', v.zoom);
+        check('LOOKPHONE2 (L10) the phone map is as tall as the fitted room, with no empty band above it', v.height < 0.56 * 844 - 20 && v.height >= 340 && v.band <= 64 && v.wide > 0.98, v);
+        // Home Assistant often fits the map before the card is on screen: the map still gets its height once it has a width.
+        const late = await page.evaluate(async () => {
+            const c = document.querySelector('fp400-zone-card'), wrap = c.shadowRoot.querySelector('.map-wrap'), box = c.parentElement;
+            wrap.style.removeProperty('--map-h'); box.style.display = 'none'; if (c.fitMap) c.fitMap(); else c.render(); await new Promise(r => setTimeout(r, 100));
+            const hidden = wrap.style.getPropertyValue('--map-h'); box.style.display = ''; await new Promise(r => setTimeout(r, 300));
+            const svg = c.shadowRoot.querySelector('svg.map'), s = svg.getBoundingClientRect(), want = Math.min(Math.max(s.width * c.view.height / c.view.width + 26 + 60, 300), 0.56 * innerHeight);
+            return {hidden, shown: wrap.style.getPropertyValue('--map-h'), height: s.height, want};
+        });
+        check('LOOKPHONE2b (L10) a map fitted before it is on screen still gets the height of the room once shown', !late.hidden && late.shown !== '' && Math.abs(late.height - late.want) < 2, late);
+        await btn(page, 'areas').tap();
+        v = await page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {inspector: r.querySelector('#inspector').getBoundingClientRect().top, zones: r.querySelector('.zones-section').getBoundingClientRect().top, paint: r.querySelector('[data-action="area-tool"][data-tool="add"]').getBoundingClientRect().bottom}; });
+        check('LOOKPHONE3 (L16) in Areas the area types and Paint / Erase come first, right under the map', v.inspector < v.zones && v.paint < 844, v);
+        await btn(page, 'areas').tap();
+        noErrors('LOOKPHONE4', page); await page.close();
+        // Home Assistant's top bar is fixed over the page; the Live note must scroll under it, and a tap on it closes the note.
+        page = await openFit('?phone&held&latency=50&tick=600000', phone);
+        await page.evaluate(() => { document.body.insertAdjacentHTML('afterbegin', '<div id="ha-bar" style="position:fixed;top:0;left:0;right:0;height:56px;z-index:4;background:#1c1c1c"></div>'); document.body.style.padding = '72px 0 1000px'; });
+        await page.locator('fp400-zone-card #live').tap(); await page.waitForTimeout(200);
+        const note = await page.evaluate(() => { const n = document.querySelector('fp400-zone-card').shadowRoot.querySelector('#live-note'); return n.hidden ? null : n.getBoundingClientRect().toJSON(); });
+        await page.evaluate(top => scrollTo(0, top), note.top - 20); await page.waitForTimeout(200);
+        v = await page.evaluate(x => { const e = document.elementFromPoint(x, 30); return {on: e?.id || e?.localName, note: !document.querySelector('fp400-zone-card').shadowRoot.querySelector('#live-note').hidden, scroll: scrollY}; }, note.left + 30);
+        check('LOOKPHONE5 (L8) scrolled, the open Live note goes under Home Assistant\'s top bar, not over it', v.note && v.on === 'ha-bar' && Math.abs(v.scroll - (note.top - 20)) < 2, {v, note});
+        await page.touchscreen.tap(note.left + 30, 30); await page.waitForTimeout(200);
+        v = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {open: c.liveOpen, hidden: c.shadowRoot.querySelector('#live-note').hidden}; });
+        check('LOOKPHONE6 (L8) a tap outside the card closes the note', !v.open && v.hidden, v);
+        await page.evaluate(() => scrollTo(0, 0)); await page.waitForTimeout(100);
+        await btn(page, 'legend').tap(); await page.waitForTimeout(100);
+        await page.touchscreen.tap(200, 30); await page.waitForTimeout(200);
+        v = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {open: Boolean(c.legendOpen), hidden: c.shadowRoot.querySelector('#legend').hidden}; });
+        check('LOOKPHONE7 (L8) and so does it close the map key', !v.open && v.hidden, v);
+        const sticky = await page.evaluate(async () => {
+            const c = document.querySelector('fp400-zone-card'); c.mark(2, {...c.drafts[2], name: 'Bed 2'}); c.render(); c.legendOpen = true; c.renderButtons();
+            await new Promise(r => setTimeout(r, 100));
+            const r = c.shadowRoot, bar = r.querySelector('#savebar'), b = bar.getBoundingClientRect(), x = b.left + 40, y = b.top + 20, hit = r.elementFromPoint(x, y);
+            return {state: bar.dataset.state, position: getComputedStyle(bar).position, bottom: Math.round(b.bottom), window: innerHeight, onBar: bar.contains(hit)};
+        });
+        check('LOOKPHONE8 (L8) the phone save bar still sticks to the bottom of the screen, over the map key', sticky.state === 'changes' && sticky.position === 'sticky' && Math.abs(sticky.bottom - sticky.window) <= 8 && sticky.onBar, sticky);
+        noErrors('LOOKPHONE9', page); await page.close();
+    },
+    async LOOKTHEME() { // L11 L13: light and see-through themes
+        const LIGHT = 'html{--primary-text-color:#212121;--secondary-text-color:#727272;--card-background-color:#fff;--ha-card-background:#fff;--primary-background-color:#fafafa;--divider-color:rgba(0,0,0,.12)}';
+        const GLASS = 'html{--primary-text-color:#212121;--secondary-text-color:#727272;--card-background-color:rgba(255,255,255,.4);--ha-card-background:rgba(255,255,255,.4);--primary-background-color:#fafafa}body{background:linear-gradient(135deg,#9fd3f0,#f0b090)}';
+        const lum = c => { const [r, g, b] = c.match(/[\d.]+/g).map(Number).map(n => c.startsWith('color(') ? n * 255 : n); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; };
+        let page = await openFit('?mqtt&admin&latency=50&tick=600000');
+        await page.addStyleTag({content: LIGHT}); await page.waitForTimeout(1300);
+        let v = await page.evaluate(() => {
+            const r = document.querySelector('fp400-zone-card').shadowRoot, fill = s => getComputedStyle(r.querySelector(s)).fill;
+            return {light: r.querySelector('ha-card').classList.contains('light'), moving: fill('.target:not(.still) .dot'), still: fill('.target.still .dot'), key: getComputedStyle(r.querySelector('.lg-dot')).backgroundColor};
+        });
+        check('LOOKTHEME1 (L11) on a light theme a moving dot is dark and a still one pale, so the two never look alike', v.light && lum(v.moving) < 0.3 && lum(v.still) > 0.8 && lum(v.key) < 0.3, v);
+        noErrors('LOOKTHEME2', page); await page.close();
+        page = await openFit('?mqtt&admin&held&latency=50&tick=600000');
+        await page.addStyleTag({content: GLASS}); await page.waitForTimeout(1300);
+        const bg = s => page.evaluate(s => { const e = document.querySelector('fp400-zone-card').shadowRoot.querySelector(s); return e.hidden ? null : getComputedStyle(e).backgroundColor; }, s);
+        await page.locator('fp400-zone-card #live').click();
+        v = {light: await page.evaluate(() => document.querySelector('fp400-zone-card').shadowRoot.querySelector('ha-card').classList.contains('light')), note: await bg('#live-note')};
+        await btn(page, 'legend').click(); v.legend = await bg('#legend');
+        const solid = c => Boolean(c) && !/rgba\(.*,\s*0?\.\d+\)$/.test(c) && !/rgba\(0, 0, 0, 0\)/.test(c);
+        check('LOOKTHEME3 (L13) a see-through light card is still seen as light', v.light, v);
+        check('LOOKTHEME4 (L13) the Live note and the map key keep a solid background over the see-through card', solid(v.note) && solid(v.legend), v);
+        noErrors('LOOKTHEME5', page); await page.close();
+    },
+    async LOOKMAP() { // L12 L17 L18: tags inside turned zones, a longer language, one Draw zone in an empty room
+        let page = await openFit('?rotation=180&latency=50&tick=600000');
+        const inside = () => page.evaluate(() => [...document.querySelector('fp400-zone-card').shadowRoot.querySelectorAll('#zones g.zone-label')].map(g => {
+            const pill = g.querySelector('.pill').getBoundingClientRect(), zone = g.ownerSVGElement.querySelector(`g.zone:not(.zone-label)[data-map-zone="${g.dataset.mapZone}"] .zone-shape`).getBoundingClientRect();
+            return {id: g.dataset.mapZone, ok: pill.left >= zone.left && pill.right <= zone.right && pill.top >= zone.top && pill.bottom <= zone.bottom, near: pill.left - zone.left < 12 && pill.top - zone.top < 12};
+        }));
+        let v = await inside();
+        check('LOOKMAP1 (L12) on a map turned 180° each zone tag sits inside its zone, at its top left', v.length === 2 && v.every(t => t.ok && t.near), v);
+        await page.close();
+        page = await openFit('?rotation=90&latency=50&tick=600000');
+        v = await inside();
+        check('LOOKMAP2 (L12) and on a map turned 90°', v.length === 2 && v.every(t => t.ok && t.near), v);
+        noErrors('LOOKMAP3', page); await page.close();
+        page = await openFit('?mqtt&admin&lang=it&latency=50&tick=600000');
+        v = await page.evaluate(() => { const s = document.querySelector('fp400-zone-card').shadowRoot.querySelector('.zone-row[data-zone="1"] small'); return {text: s.textContent, w: [s.scrollWidth, s.clientWidth], h: [s.scrollHeight, s.clientHeight]}; });
+        check('LOOKMAP4 (L17) in Italian the zone row says all of "1 persona, in movimento"', /in movimento$/.test(v.text) && v.w[0] <= v.w[1] && v.h[0] <= v.h[1] + 1, v);
+        noErrors('LOOKMAP5', page); await page.close();
+        page = await openFit('?nosoftware&latency=50&tick=600000');
+        const shown = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, on = e => Boolean(e && e.getClientRects().length); return {tools: on(r.querySelector('.map-tools [data-action="draw"]')), big: on(r.querySelector('#map-empty .btn')), label: r.querySelector('.map-tools [data-action="draw"]').textContent.trim()}; });
+        v = await shown();
+        check('LOOKMAP6 (L18) an empty room shows one Draw zone button, the big one', !v.tools && v.big, v);
+        await btn(page, 'draw-first').click();
+        v = await shown();
+        check('LOOKMAP7 (L18) while drawing, the toolbar has Cancel draw again', v.tools && !v.big && v.label === 'Cancel draw', v);
+        await page.keyboard.press('Escape');
+        v = await shown();
+        check('LOOKMAP8 (L18) and Esc goes back to the one big button', !v.tools && v.big, v);
+        noErrors('LOOKMAP9', page); await page.close();
+    },
+    async LOOKWALL() { // L9: the far wall and its ruler tick stay clear of the buttons, and nothing is cut at the sensor
+        for (const [query, options, what] of [['?phone', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true}, '390 x 844'], ['', {viewport: {width: 1024, height: 768}}, '1024 x 768'],
+            ['', {viewport: {width: 1440, height: 900}}, '1440 x 900'], ['?panel', {viewport: {width: 2276, height: 1300}}, '2276 x 1300']]) {
+            const page = await openFit(`${query}${query ? '&' : '?'}ring&latency=50&tick=600000`, options);
+            // A room like the owner's: zones up to 40 cm from the far wall (4 m), and nothing behind the sensor.
+            await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.mark(1, {...c.drafts[1], y_min: 0, y_max: 150}); c.mark(2, {...c.drafts[2], y_min: 250, y_max: 360}); c.render(); });
+            await page.locator('fp400-zone-card [data-action="fit"]').click(); await page.waitForTimeout(300);
+            const v = await page.evaluate(() => {
+                const c = document.querySelector('fp400-zone-card'), r = c.shadowRoot, svg = r.querySelector('svg.map'), m = svg.getScreenCTM(), s = svg.getBoundingClientRect();
+                const tools = r.querySelector('.map-top').getBoundingClientRect(), halo = r.querySelector('.sensor-halo').getBoundingClientRect(), body = r.querySelector('.sensor-body').getBoundingClientRect(), name = r.querySelector('.sensor-name').getBoundingClientRect();
+                const ticks = [...r.querySelectorAll('#ruler-y .tick')].map(t => t.textContent), xRuler = r.querySelector('#ruler-x').getBoundingClientRect();
+                return {view: c.view, wall: m.f - m.d * 400, toolsBottom: tools.bottom, ticks, haloBottom: halo.bottom, bodyBottom: body.bottom, nameBottom: name.bottom, xRulerTop: xRuler.top, svgTop: s.top, svgBottom: s.bottom};
+            });
+            check(`LOOKWALL1 (L9) ${what}: the far wall and its 4 m tick are below the floating buttons`, v.wall - 9 >= v.toolsBottom && v.ticks.includes('4'), v);
+            check(`LOOKWALL2 (L9) ${what}: 20 cm under the sensor, its glyph, its name and the 0 tick are not cut or covered`, v.view.y === -20 && v.haloBottom <= v.svgBottom - 6 && v.bodyBottom <= v.xRulerTop && v.nameBottom <= v.xRulerTop && v.ticks.includes('0'), v);
+            noErrors(`LOOKWALL3 ${what}`, page); await page.close();
+        }
     },
 };
 
