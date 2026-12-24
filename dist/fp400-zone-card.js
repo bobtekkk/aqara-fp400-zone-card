@@ -414,7 +414,7 @@ ha-card.settings-open{--side:380px}
 .map:focus-visible:not(.by-pointer){outline:2px solid color-mix(in srgb,var(--accent-ink) 55%,transparent);outline-offset:-2px}
 .map.draw,.map.areas{cursor:crosshair}
 .map.panning{cursor:grabbing}
-.map .zone-shape{cursor:move}.map .zone-label{pointer-events:none}
+.map:not(.draw):not(.areas) .zone-shape{cursor:move}.map .zone-label{pointer-events:none}
 .map .native .cell{cursor:pointer}
 .map [data-handle=nw],.map [data-handle=se]{cursor:nwse-resize}
 .map [data-handle=ne],.map [data-handle=sw]{cursor:nesw-resize}
@@ -486,6 +486,7 @@ ha-card.light .target:not(.thing) .tlabel{fill:var(--ink)}
 .target:hover .tlabel .num,.target.sel .tlabel .num{display:inline}
 .sel-ring,.sel-pulse{fill:none;stroke:var(--accent);stroke-width:2px}
 .sel-pulse{transform-box:fill-box;transform-origin:center;animation:fp-ring 1.8s ease-out infinite}
+.target.held{opacity:.45}.target.held .hit{pointer-events:none}
 .target.lost circle{fill:none;stroke:var(--accent);stroke-width:1.5px;stroke-dasharray:3 3}
 .target.lost text{fill:var(--accent-ink)}
 .ruler-x,.ruler-y{position:absolute;z-index:1;pointer-events:none;color:var(--muted);font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
@@ -526,6 +527,7 @@ ha-card.offline .map-tools{display:none}
 .map-tools .btn.zone-switch .ic{color:var(--muted)}
 .map-tools .btn.zone-switch.active .ic{color:currentColor}
 .map-tools .btn.zone-switch.unavailable{color:var(--muted)}
+.map-tools .btn.zone-switch[hidden]{display:none!important}
 .snap-wrap{display:none}
 .map-tools.show-snap .snap-wrap{display:inline-flex}
 select{appearance:none;-webkit-appearance:none;height:36px;border:0;border-radius:10px;padding:0 30px 0 12px;background-color:var(--inset);color:var(--ink);font-size:13px;
@@ -916,7 +918,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         return null;
     }
     connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted){this.offCheck();this.renderLive();this.renderBar();this.applyTheme();}},1000);if(this.mounted){this.resizeObs?.observe(this.svg);this.applyTheme();}this.listenOutside(true);void this.ensureTrackingSubscription();}
-    disconnectedCallback(){clearInterval(this.clock);this.clock=null;clearTimeout(this.learnTimer);this.learnArmed=false;clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.resizeObs?.disconnect();this.listenOutside(false);this.stopTrackingSubscription();}
+    disconnectedCallback(){clearInterval(this.clock);this.clock=null;clearTimeout(this.stepTimer);this.step=null;clearTimeout(this.learnTimer);this.learnArmed=false;clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.resizeObs?.disconnect();this.listenOutside(false);this.stopTrackingSubscription();}
     // Esc still reaches the card when a click on it left the keyboard focus nowhere (on a plain part of the card, or on a
     // control that was drawn anew), until something else is used (F3). The arrows do not: there they scroll the page.
     // A press anywhere else on the page closes what floats over the card: the Live note, the map key and the extra buttons.
@@ -984,7 +986,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const g=this.clickGuard;if(g&&e.detail>1&&Date.now()<g.until&&Math.abs(e.clientX-g.x)<10&&Math.abs(e.clientY-g.y)<10)return;
             // A long settings hint opens on a tap; it is not part of the control above it.
             const hint=e.target.closest('.hint[data-hint]');if(hint){hint.classList.toggle('open');(this.openHints??=new Set())[hint.classList.contains('open')?'add':'delete'](hint.dataset.hint);return;}
-            const b=e.target.closest('[data-action]');if(b&&!b.disabled){if(b.dataset.action==='ignore-target')this.clickGuard={until:Date.now()+700,x:e.clientX,y:e.clientY};this.action(b.dataset.action,b);}const row=e.target.closest('[data-zone]');if(row&&!this.saving){this.closeAreas();this.selected=Number(row.dataset.zone);this.target=null;this.mode='select';this.render();}});
+            const b=e.target.closest('[data-action]');if(b&&!b.disabled){if(b.dataset.action==='ignore-target')this.clickGuard={until:Date.now()+700,x:e.clientX,y:e.clientY};this.action(b.dataset.action,b);}const row=e.target.closest('[data-zone]');if(row&&!this.saving){this.closeAreas();this.selected=Number(row.dataset.zone);this.target=null;this.mode='select';this.legendOpen=false;this.moreOpen=false;this.render();}});
         this.shadowRoot.addEventListener('keydown',e=>this.keyDown(e));
         // A press on a panel control, from pointer down until its click has run (see inside()).
         this.shadowRoot.addEventListener('pointerdown',e=>{if(!e.composedPath().includes(this.svg)){this.pressing=e.target.closest?.('button,label,[data-action]')??null;this.pressAt=Date.now();}});
@@ -1015,10 +1017,19 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.mounted=true;this.svg=this.shadowRoot.querySelector('svg.map');
         if(message){const el=this.shadowRoot.querySelector('#message');el.textContent=message.textContent;el.className=message.className;}
         this.shadowRoot.querySelector('#snap').addEventListener('change',e=>{this.snap=Number(e.target.value);});
-        this.shadowRoot.querySelector('#inspector').addEventListener('change',e=>{if(e.target.dataset.overwrite){const id=Number(e.target.dataset.overwrite);e.target.checked?this.overwriteNative.add(id):this.overwriteNative.delete(id);this.renderButtons();}else if(e.target.dataset.nativeTimeout){const id=Number(e.target.dataset.nativeTimeout);this.applySetting(e.target,['number',`zone_${id}_absence_timeout`,tr('Zone {id} empty delay',{id}),{unit:'s',min:0}]);}else this.editField(e);});
+        this.shadowRoot.querySelector('#inspector').addEventListener('change',e=>{if(e.target.dataset.overwrite){const id=Number(e.target.dataset.overwrite);e.target.checked?this.overwriteNative.add(id):this.overwriteNative.delete(id);this.renderButtons();}else if(e.target.dataset.nativeTimeout){const id=Number(e.target.dataset.nativeTimeout),item=['number',`zone_${id}_absence_timeout`,tr('Zone {id} empty delay',{id}),{unit:'s',min:0}];if(!this.holdStep(e.target,item))this.applySetting(e.target,item);}else this.editField(e);});
         // The folded size fields stay open or closed the way they were left.
         this.shadowRoot.querySelector('#inspector').addEventListener('toggle',e=>{if(e.target.classList?.contains('geo'))this.geoOpen=e.target.open;},true);
-        this.shadowRoot.querySelector('#settings').addEventListener('change',e=>this.applySetting(e.target));
+        this.shadowRoot.querySelector('#settings').addEventListener('change',e=>{if(!this.holdStep(e.target))this.applySetting(e.target);});
+        // Settings apply at once, so a number field's steps (arrow keys, its spinner) are sent as one value once they rest,
+        // on Enter, or when the field is left (holdStep). The wheel never steps one: it scrolls the panel, as anywhere else.
+        for(const sel of ['#settings','#inspector']){
+            const part=this.shadowRoot.querySelector(sel);
+            part.addEventListener('focusout',e=>{if(e.target===this.step?.target)this.flushStep();});
+            part.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.type==='number'){this.enterAt={el:e.target,at:Date.now()};if(e.target===this.step?.target)this.flushStep();}});
+            part.addEventListener('keyup',e=>{if(e.key==='Enter')this.enterAt=null;});
+        }
+        this.shadowRoot.querySelector('.sidebar').addEventListener('wheel',e=>{const t=e.target;if(t.matches?.('input[type=number]')&&t===this.shadowRoot.activeElement)t.blur();},{passive:true});
         this.svg.addEventListener('pointerdown',e=>this.pointerDown(e));this.svg.addEventListener('pointermove',e=>this.pointerMove(e));this.svg.addEventListener('pointerup',e=>this.pointerEnd(e));this.svg.addEventListener('pointercancel',e=>this.pointerEnd(e,true));this.svg.addEventListener('lostpointercapture',e=>this.pointerEnd(e,true));
         this.svg.addEventListener('wheel',e=>this.wheel(e),{passive:false});
         for(const type of ['touchstart','touchmove'])this.svg.addEventListener(type,e=>this.holdTouch(e),{passive:false});
@@ -1116,10 +1127,24 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     }
     // A zone shows a state whenever the converter has one (fresh positions, or held by the sensor's own presence).
     zoneLive(id){return this.native?this.nativeStatus(id)==='ready'&&['on','off'].includes(this.state('binary_sensor',this.zoneKey(id,'occupancy'))):this.state('binary_sensor',`software_zone_${id}_available`)==='on';}
+    // The dot lies in a saved software zone that the converter holds as occupied. Tested as the converter does (inZone):
+    // a zone drawn on a turned map looks at the dot from its own frame.
+    inOccupiedZone(t){
+        if(this.native)return false;
+        for(let id=1;id<=8;id++){
+            const z=this.saved[id];if(!z||typeof z!=='object'||!this.zoneLive(id)||this.state('binary_sensor',this.zoneKey(id,'occupancy'))!=='on')continue;
+            const p=turn(t,-(z.rotation??0));
+            if(p.x>=z.x_min&&p.x<z.x_max&&p.y>=z.y_min&&p.y<z.y_max)return true;
+        }
+        return false;
+    }
     notice(text,type=''){if(!this.mounted)return;this.noticed=true;const el=this.shadowRoot.querySelector('#message');el.textContent=text;el.className=`message ${type}`;this.noticeAt=Date.now();this.renderBar();}
     // Checked before it is kept, so a shape that is not a valid zone never becomes the draft.
     mark(id,z){const unchanged=this.same(z,this.saved[id]);if(!this.dirty.has(id))this.base[id]=clone(this.saved[id]);this.drafts[id]=z;if(unchanged){this.dirty.delete(id);delete this.base[id];}else this.dirty.add(id);this.notice(this.dirty.size?trn(this.dirty.size,'{n} zone with unsaved changes.','{n} zones with unsaved changes.'):tr('All changes are saved.'));}
     action(action,el){
+        // Save and Discard go away with the bar once nothing is unsaved: the keyboard then goes to the picked zone's row, or
+        // to the map (renderBar). Told now, as a Save turned off for the save loses the focus before it ends.
+        if(action==='save'||action==='discard')this.barFocus=Boolean(this.shadowRoot.activeElement?.closest?.('#savebar'));
         if(action==='draw-first')action='draw';
         // While a setting that moves the whole map is being confirmed, nothing is drawn on the old map.
         if(['draw','areas','native-paint'].includes(action)&&this.mode==='select'&&this.mapMoving()){this.notice(tr('Wait a moment: the sensor is still confirming how it is mounted.'),'error');return;}
@@ -1147,7 +1172,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(this.saving)return;
         if(action==='save'){this.save();return;}
         if(action==='forget-target'){this.forgetTarget(this.target);return;}
-        if(action==='discard'){for(const id of this.dirty)this.drafts[id]=clone(this.saved[id]);this.dirty.clear();this.base={};this.overwriteNative.clear();this.pendingAreas=[];this.pendingClears.clear();this.mode='select';this.notice(tr('Changes discarded.'));}
+        // A zone that was only drawn is gone after Discard, so it is not picked any more (nor is it after Delete).
+        if(action==='discard'){for(const id of this.dirty)this.drafts[id]=clone(this.saved[id]);this.dirty.clear();this.base={};this.overwriteNative.clear();this.pendingAreas=[];this.pendingClears.clear();this.mode='select';if(this.selected&&!this.drafts[this.selected])this.selected=null;this.notice(tr('Changes discarded.'));}
         else if(action==='native-paint'){if(!this.nativeEditable(this.selected))return;if(this.mode==='native-paint'&&this.nativeTool===el.dataset.tool){this.mode='select';this.render();return;}this.nativeTool=el.dataset.tool;this.mode='native-paint';this.notice(this.nativeTool==='remove'?tr('Drag to erase 0.5 m cells. Save to apply.'):tr('Drag to paint 0.5 m cells. Save to apply.'));}
         else if(action==='draw'){if(this.mode==='draw'){this.mode='select';this.render();return;}if(!this.zonesKnown){this.notice(tr('Wait for all eight zone controls to connect.'),'error');return;}if(this.freeId()===null){this.notice(tr('All eight zones are in use. Delete a zone to make room.'),'error');return;}this.mode='draw';this.target=null;this.panel='zones';this.notice(tr('Drag across the grid to draw a zone. Nothing changes until you save.'));}
         else if(action==='areas'){
@@ -1164,7 +1190,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             if(this.pendingClears.delete(t))this.notice(tr('Clear undone.'));else {this.pendingClears.add(t);this.notice(tr('Every {area} cell will be cleared when you save.',{area}));}
         }
         else if(action==='ignore-target')this.ignoreSpot();
-        else if(action==='delete'&&this.selected){if(this.native&&!this.nativeEditable(this.selected))return;if(this.mode==='native-paint')this.mode='select';this.mark(this.selected,null);this.notice(this.dirty.has(this.selected)?tr('Zone marked for removal. Save to apply, or Discard to undo.'):tr('New zone removed.'));}
+        else if(action==='delete'&&this.selected){if(this.native&&!this.nativeEditable(this.selected))return;if(this.mode==='native-paint')this.mode='select';this.mark(this.selected,null);if(this.dirty.has(this.selected))this.notice(tr('Zone marked for removal. Save to apply, or Discard to undo.'));else {this.selected=null;this.notice(tr('New zone removed.'));}}
         this.render();
     }
     // The view around the room (or everything, see mapPoints).
@@ -1406,9 +1432,12 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     }
     // Zoom keeping world point p (default: view centre) at the same place on screen.
     zoomAt(factor,p){this.view=zoomView(this.view,factor,p,rangeBox(this.rotation,this.limits));}
+    // The zoom follows how far the wheel turned: one notch of a mouse wheel (100 px) is x1.15, while a touchpad's flick or
+    // pinch, many small steps, zooms smoothly instead of jumping to the limit. Lines and pages count as pixels.
     wheel(event){
         event.preventDefault();
-        this.zoomAt(Math.pow(1.15,Math.sign(event.deltaY)),this.point(event));
+        const dy=event.deltaMode===1?event.deltaY*33:event.deltaMode===2?event.deltaY*400:event.deltaY;
+        this.zoomAt(Math.exp(clamp(dy,-300,300)*0.0014),this.point(event));
         this.renderMap();this.renderLive();
     }
     // outside: the key reached the page, not the card, but the card was used last and nothing has the focus (F3).
@@ -1429,6 +1458,15 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             // An open map key or ⋯ menu closes first.
             if(this.legendOpen||this.moreOpen){this.legendOpen=false;this.moreOpen=false;this.renderButtons();return;}
             if(this.mode==='areas'){this.closeAreas();this.render();return;}
+            // With no tool on, Esc closes Settings (from inside it, the keyboard goes back to its button), or else lets go of
+            // the picked zone. Neither throws an edit away.
+            if(this.mode==='select'&&this.target===null){
+                if(this.panel==='settings'){
+                    const back=outside||this.shadowRoot.querySelector('#settings')?.contains(event.target);
+                    this.panel='zones';this.render();if(back)this.shadowRoot.querySelector('header [data-action="settings"]')?.focus({preventScroll:true});return;
+                }
+                this.selected=null;
+            }
             this.mode='select';this.target=null;this.render();return;
         }
         // The other keys work the selected zone.
@@ -1537,7 +1575,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             }else{
                 const w=z.x_max-z.x_min,h=z.y_max-z.y_min;by=this.rotation-(z.rotation??0);
                 const side=Math.min(w,h)/k,corner=(x,y,name)=>{const hit=Math.min(this.coarse?44:28,Math.max(12,side/3))*k,dot=5.5*k;return `<g class="handle" data-handle="${name}"><rect class="handle-hit" x="${x-hit/2}" y="${y-hit/2}" width="${hit}" height="${hit}"/><circle class="handle-dot" cx="${x}" cy="${y}" r="${dot}" vector-effect="non-scaling-stroke"/></g>`;};
-                const handles=selected?[[z.x_min,-z.y_max,'nw'],[z.x_max,-z.y_max,'ne'],[z.x_min,-z.y_min,'sw'],[z.x_max,-z.y_min,'se']].map(([x,y,name])=>corner(x,y,name)).join(''):'';
+                // Corners resize only in the select tool; while drawing, a drag there draws a new zone.
+                const handles=selected&&this.mode==='select'?[[z.x_min,-z.y_max,'nw'],[z.x_max,-z.y_max,'ne'],[z.x_min,-z.y_min,'sw'],[z.x_max,-z.y_min,'se']].map(([x,y,name])=>corner(x,y,name)).join(''):'';
                 shapes+=`<g class="${cls}" style="--zc:${c}" data-map-zone="${id}"${by?` transform="rotate(${by})"`:''}>${occupied?`<rect class="zone-glow" x="${z.x_min}" y="${-z.y_max}" width="${w}" height="${h}" rx="${4*k}" vector-effect="non-scaling-stroke"/>`:''}<rect class="zone-shape" x="${z.x_min}" y="${-z.y_max}" width="${w}" height="${h}" rx="${4*k}" vector-effect="non-scaling-stroke"/>${handles}</g>`;
                 anchor={x:z.x_min,y:-z.y_max};width=w;height=h;
             }
@@ -1647,6 +1686,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const about=[...(t.moving===undefined?[]:[still?tr('still'):tr('moving')]),...(kind?[tr(kind[0])]:[]),...(t.ignored?[tr('zones ignore it')]:[])];
             return `<g class="target${still?' still':''}${thing?' thing':''}${sel?' sel':''}" data-target="${t.id}"${t.ignored?' opacity=".45"':''}>${about.length?`<title>${tr('Dot {n}',{n:t.id+1})} · ${about.join(' · ')}</title>`:''}<circle class="hit" cx="${v.x}" cy="${-v.y}" r="${(this.coarse?22:16)*k}" fill="transparent"/><circle class="dot" cx="${v.x}" cy="${-v.y}" r="${6*k}" fill="${still?'#101d27':color}" stroke="${still?color:'#142731'}" stroke-width="2" vector-effect="non-scaling-stroke"/>${sel?`<circle class="sel-pulse" cx="${v.x}" cy="${-v.y}" r="${11*k}" vector-effect="non-scaling-stroke"/><circle class="sel-ring" cx="${v.x}" cy="${-v.y}" r="${11*k}" vector-effect="non-scaling-stroke"/>`:''}<text class="tlabel" x="${v.x+10*k}" y="${-v.y-9*k}" fill="${thing?color:'#fff'}" font-size="${11*k}" stroke-width="${3*k}"><tspan class="num">${t.id+1}${thing?' · ':''}</tspan>${thing?`<tspan>${tr(kind[0])}</tspan>`:''}</text></g>`;
         }).join('');
+        // Positions pause while nobody moves, yet the sensor still sees someone: a dot last seen in a zone that is still held
+        // occupied stays there, faded, so someone sitting still does not vanish. Nothing else: the converter empties every
+        // zone once the room is empty, while its last positions stay, so they would be ghosts. They can't be picked.
+        if(held&&!help&&!this.native)html+=this.targets().filter(t=>this.inOccupiedZone(t)).map(t=>{const v=turn(t,-this.rotation);return `<g class="target still held"><title>${tr('still')}</title><circle class="dot" cx="${v.x}" cy="${-v.y}" r="${6*k}" fill="#101d27" stroke="#f6fbff" stroke-width="2" vector-effect="non-scaling-stroke"/></g>`;}).join('');
         // Where the selected target was last seen, so a flickering ghost can still be dealt with.
         if(this.target!==null&&!seen&&this.targetAt){const a=turn(this.targetAt,-this.rotation);html+=`<g class="target lost"><circle cx="${a.x}" cy="${-a.y}" r="${11*k}" vector-effect="non-scaling-stroke"/><text x="${a.x+14*k}" y="${-a.y-10*k}" font-size="${11*k}">${this.target+1}</text></g>`;}
         setHtml(this.shadowRoot.querySelector('#targets'),html);
@@ -1779,6 +1822,17 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     mapLocked(key){return MAP_SETTINGS.includes(key)&&this.pendingCount()>0;}
     // A setting that moves the whole map is still waiting for the sensor's confirmation.
     mapMoving(){return MAP_SETTING_ENTITIES.some(([domain,key])=>this.busy?.[this.entity(domain,key)]);}
+    // A change from a number field that still has the focus is a step (arrow keys, the spinner): every step sends one, and
+    // the field turns off after the first while the sensor confirms it, so five presses would give one. Held here, it is
+    // applied 800 ms after the last step, on Enter, or when the field loses the focus. Typed text, sent on Enter or when
+    // the field is left, applies at once. Returns true when the change waits.
+    holdStep(input,descriptor){
+        const enter=this.enterAt?.el===input&&Date.now()-this.enterAt.at<1000;this.enterAt=null;
+        if(input.type!=='number'||input!==this.shadowRoot.activeElement||enter){if(this.step?.target===input){clearTimeout(this.stepTimer);this.step=null;}return false;}
+        this.step={target:input,descriptor};clearTimeout(this.stepTimer);this.stepTimer=setTimeout(()=>this.flushStep(),800);return true;
+    }
+    // Steps that end where they began change nothing.
+    flushStep(){clearTimeout(this.stepTimer);const s=this.step;this.step=null;if(s?.target.isConnected&&s.target.value!==s.target.defaultValue)this.applySetting(s.target,s.descriptor);}
     // Settings apply at once and count as done only when the sensor's reported state matches.
     async applySetting(input,descriptor){
         const id=input.dataset.setting;if(!id||this.busy[id])return;
@@ -1878,6 +1932,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         switcher.classList.toggle('active',this.native);switcher.classList.toggle('unavailable',!this.native&&!this.hasNativeControls());
         switcher.disabled=this.editing||nativeBusy;
         switcher.title=switcher.disabled&&!this.saving?tr('Save or discard your changes before switching zone types.'):this.native?tr('Switch to software zones'):this.hasNativeControls()?tr('Switch to native sensor zones'):tr('Enable native_zones in Zigbee2MQTT to use sensor zones');
+        // Without native zones in Zigbee2MQTT there is nothing to switch to, so the button stays away. On native zones it
+        // always shows, so the way back is there even when their controls went missing.
+        switcher.hidden=!this.native&&!this.hasNativeControls();
         root.querySelector('#snap').disabled=this.native||this.mode==='areas';
         root.querySelector('#snap').value=String(this.native?50:this.snap);
         const tools=root.querySelector('.map-tools'),softwareSelected=!this.native&&this.drafts[this.selected]&&this.drafts[this.selected]!=='unmanaged';
@@ -1914,19 +1971,21 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         // only, so a small map shows all of it.
         const touchTip=this.native?tr('Choose Paint or Erase to edit sensor cells, or pinch to zoom'):tr('Drag the selected zone to move it, or pinch to zoom');
         root.querySelector('.legend .touch-tip').textContent=touchTip;
-        // The hint floats under the buttons only while it says something you need now.
+        // The hint floats under the buttons only while it says something you need now. A zone that was removed (Delete, or
+        // Discard of a new one) is not there to drag.
+        const picked=Boolean(this.selected&&this.drafts[this.selected]&&(this.native||this.drafts[this.selected]!=='unmanaged'));
         const hint=root.querySelector('#map-hint'),hintText=
             this.mode==='native-paint'?(this.nativeTool==='remove'?tr('Drag to erase sensor cells · Esc cancels'):tr('Drag to paint sensor cells · Esc cancels')):
             this.mode==='draw'?tr('Drag across the grid to draw a new zone'):
             this.mode==='areas'?(this.areaTool==='remove'?tr('Drag to erase {area} cells · click a dashed shape to undo it',{area:tr(AREAS[this.areaType].name)}):tr('Drag to paint {area} cells · click a dashed shape to undo it',{area:tr(AREAS[this.areaType].name)})):
-            this.selected&&this.coarse?touchTip:
-            this.native&&this.selected?tr('Choose Paint or Erase to edit sensor cells · wheel to zoom'):
-            this.selected?tr('Drag zone to move · corners to resize · wheel to zoom'):
+            picked&&this.coarse?touchTip:
+            this.native&&picked?tr('Choose Paint or Erase to edit sensor cells · wheel to zoom'):
+            picked?tr('Drag zone to move · corners to resize · wheel to zoom'):
             tr('Drag empty space to pan · wheel to zoom · click a zone or a dot');
         // One line: on a small map only the part before the first ' · ' shows; the tooltip has it all.
         const [first,...rest]=hintText.split(' · ');
         setHtml(hint,`${escapeHTML(first)}${rest.length?`<span class="rest"> · ${escapeHTML(rest.join(' · '))}</span>`:''}`);hint.title=hintText;
-        hint.classList.toggle('show',this.mode!=='select'||(Boolean(this.selected)&&this.target===null&&!this.narrow()));
+        hint.classList.toggle('show',this.mode!=='select'||(picked&&this.target===null&&!this.narrow()));
         // Nothing can be drawn or switched while Zigbee2MQTT is down, so the tools step aside until it is back (L12).
         root.querySelector('ha-card').classList.toggle('offline',this.waitingOffline);
         this.renderBar();
@@ -1939,12 +1998,21 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const root=this.shadowRoot,bar=root?.querySelector?.('#savebar');if(!this.mounted||!bar)return;
         const msg=root.querySelector('#message'),head=root.querySelector('#savebar-head'),text=msg.textContent,n=this.pendingCount();
         const error=msg.classList.contains('error'),recent=Date.now()-(this.noticeAt??0)<8000;
-        // Help that the map already shows, and what the bar itself says, are not repeated.
-        const shown=[tr('Drag across the grid to draw a zone. Nothing changes until you save.'),tr('Drag to erase 0.5 m cells. Save to apply.'),tr('Drag to paint 0.5 m cells. Save to apply.'),this.mode==='areas'?this.areaHelp():null,tr('All changes are saved.'),
+        // Help that the map already shows, what the bar itself says, and what the map plainly did (Areas closed) are not repeated.
+        const shown=[tr('Drag across the grid to draw a zone. Nothing changes until you save.'),tr('Drag to erase 0.5 m cells. Save to apply.'),tr('Drag to paint 0.5 m cells. Save to apply.'),this.mode==='areas'?this.areaHelp():null,tr('All changes are saved.'),tr('Areas closed.'),
             trn(this.dirty.size,'{n} zone with unsaved changes.','{n} zones with unsaved changes.')];
         const dup=shown.includes(text)||(!this.zonesKnown&&text===(this.lastProblem??tr('Loading your saved zones…')));
         const state=this.saving?'saving':n?'changes':error&&!dup?'error':recent&&!dup&&text?'toast':'idle';
         if(bar.dataset.state!==state)bar.dataset.state=state;
+        // Saved or discarded from the keyboard: the focus stays in the card, unless something else took it meanwhile. A save
+        // that failed keeps the bar, and the keyboard is back on its buttons.
+        if(this.barFocus&&state!=='saving'){
+            this.barFocus=false;
+            if(this.focusNowhere()||bar.contains(root.activeElement)){
+                const next=state==='changes'?[...bar.querySelectorAll('.footer-actions .btn')].reverse().find(b=>!b.disabled):(this.selected&&root.querySelector(`#zone-list [data-zone="${this.selected}"]`))||this.svg;
+                next?.focus({preventScroll:true});
+            }
+        }
         setHtml(head,state==='changes'?`<i></i>${trn(n,'{n} unsaved change','{n} unsaved changes')}`:'');
         msg.classList.toggle('dup',dup&&state!=='saving');
     }

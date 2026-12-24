@@ -953,9 +953,22 @@ const scenarios = {
         noErrors('NC7',page);await page.close();
     },
     async NO() { // native controls are optional; disabling them must not throw edits away
-        const off=await open();await btn(off,'zone-mode').click();
-        check('NO1 optional native mode explains how to enable it and stays in software',await btn(off,'zone-mode').textContent()==='Software zones'&&/Enable native_zones/.test((await st(off)).message));
+        const off=await open();
+        check('NO1 (B2) without native zones in Zigbee2MQTT the zone type switch stays away, so the toolbar starts with Draw zone',await btn(off,'zone-mode').isHidden()&&await off.evaluate(()=>[...document.querySelector('fp400-zone-card').shadowRoot.querySelector('.map-tools').children].find(e=>e.getClientRects().length)?.dataset.action)==='draw'&&!(await off.evaluate(()=>document.querySelector('fp400-zone-card').native)));
         noErrors('NO2',off);await off.close();
+        const on=await open('?native=1');
+        check('NO2b (B2) with native zones there, it shows',await btn(on,'zone-mode').isVisible()&&await btn(on,'zone-mode').textContent()==='Software zones');
+        await on.close();
+        // On a phone the zone type and the snap sit behind the ⋯ button; without native zones only the snap is in it.
+        const phone=await open('?phone',{viewport:{width:390,height:844}});
+        await btn(phone,'more').click();
+        const menu=await phone.evaluate(()=>{const r=document.querySelector('fp400-zone-card').shadowRoot,on=s=>r.querySelector(s).getClientRects().length>0;return {snap:on('.snap-wrap'),zones:on('[data-action="zone-mode"]'),open:r.querySelector('[data-action="more"]').getAttribute('aria-expanded')};});
+        await phone.locator('fp400-zone-card #snap').selectOption('10');
+        const snap=await phone.evaluate(()=>document.querySelector('fp400-zone-card').snap);
+        await btn(phone,'more').click();
+        const closed=await phone.evaluate(()=>document.querySelector('fp400-zone-card').shadowRoot.querySelector('.snap-wrap').getClientRects().length===0);
+        check('NO2c (B2) the phone ⋯ menu still opens with just the snap, which works, and closes again',menu.snap&&!menu.zones&&menu.open==='true'&&snap===10&&closed,{menu,snap,closed});
+        noErrors('NO2d',phone);await phone.close();
         const page=await open('?native=1&renamed=1&latency=200');await nativeMode(page);await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
         const timeout=page.locator('fp400-zone-card input[data-native-timeout="1"]');
         await page.evaluate(()=>{const c=document.querySelector('fp400-zone-card'),id='number.kitchen_native_delay';c.hass.states[id]={...c.hass.states[id],state:'20'};c.hass={...c.hass};});
@@ -1672,6 +1685,143 @@ const scenarios = {
         v = await look();
         check('FOCUS13 once the page was used elsewhere, keys leave the card alone', JSON.stringify(v.bed) === JSON.stringify(moved), {moved, v});
         noErrors('FOCUS14', page); await page.close();
+    },
+    // Weak spots found on the owner's own dashboard, 2026-12-24 (B1-B10). test/weak-spots.test.mjs checks the logic underneath.
+    async WEAKSTEP() { // B1: a number setting never changes the sensor by a wheel over it, and its steps go as one value
+        const page = await open('?latency=150');
+        await page.evaluate(() => document.addEventListener('wheel', () => {}, {passive: false})); // as Home Assistant's own page has
+        await btn(page, 'settings').first().click();
+        const field = setting(page, 'absence_timeout'), sidebar = () => page.evaluate(() => { const s = document.querySelector('fp400-zone-card').shadowRoot.querySelector('.sidebar'); return {top: s.scrollTop, room: s.scrollHeight - s.clientHeight}; });
+        const sent = async () => (await calls(page)).filter(c => c.entity_id === 'number.absence_timeout').map(c => c.value);
+        await field.click(); const b = await field.boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        const s0 = await sidebar();
+        await page.mouse.wheel(0, 100); await page.waitForTimeout(200); await page.mouse.wheel(0, 100); await page.waitForTimeout(200);
+        const wheeled = await field.inputValue(), s1 = await sidebar();
+        await page.locator('fp400-zone-card h1').click(); await page.waitForTimeout(1200);
+        check('WEAKSTEP1 (B1) a wheel over a focused number setting leaves it as it was, and nothing is sent when it is left', wheeled === '10' && (await sent()).length === 0, {wheeled, sent: await sent()});
+        check('WEAKSTEP2 (B1) the wheel scrolls the side panel instead, where it can scroll', s0.room <= 0 || s1.top > s0.top, {s0, s1});
+        await field.click();
+        for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
+        await page.waitForTimeout(300);
+        const early = await sent();
+        await waitMessage(page, /Saved: Empty after/);
+        check('WEAKSTEP3 (B1) five presses of ArrowUp wait for the last one, then send one value, 5 up', early.length === 0 && JSON.stringify(await sent()) === '[15]' && await field.inputValue() === '15', {early, sent: await sent()});
+        await field.click(); await page.keyboard.press('Control+A'); await page.keyboard.type('25'); await page.keyboard.press('Tab');
+        await page.waitForTimeout(250);
+        const typed = await sent(); await waitMessage(page, /Saved: Empty after/); await page.waitForTimeout(1000);
+        check('WEAKSTEP4 (B1) typed, then Tab: sent at once, exactly once', JSON.stringify(typed) === '[15,25]' && JSON.stringify(await sent()) === '[15,25]', {typed, sent: await sent()});
+        await field.fill('30'); await field.press('Enter'); await page.waitForTimeout(250);
+        check('WEAKSTEP5 (B1) typed, then Enter: sent at once', JSON.stringify(await sent()) === '[15,25,30]', await sent());
+        await waitMessage(page, /Saved: Empty after/);
+        await field.click(); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter'); await page.waitForTimeout(250);
+        check('WEAKSTEP6 (B1) steps, then Enter: sent at once, once', JSON.stringify(await sent()) === '[15,25,30,32]', await sent());
+        await waitMessage(page, /Saved: Empty after/);
+        await field.click(); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowDown'); await page.waitForTimeout(1200);
+        check('WEAKSTEP7 (B1) steps that end where they began send nothing', (await sent()).length === 4, await sent());
+        noErrors('WEAKSTEP8', page); await page.close();
+        // The empty delay of a sensor zone applies at once too, so it gathers its steps the same way.
+        const native = await open('?native=1&latency=150'); await nativeMode(native);
+        await native.evaluate(() => document.addEventListener('wheel', () => {}, {passive: false}));
+        await native.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        const delay = native.locator('fp400-zone-card input[data-native-timeout="1"]');
+        await delay.click(); for (let i = 0; i < 3; i++) await native.keyboard.press('ArrowUp');
+        await waitMessage(native, /Saved: Zone 1 empty delay/);
+        let writes = await native.evaluate(() => window.__sim.calls.map(c => c.value));
+        check('WEAKSTEP9 (B1) three steps of a sensor zone\'s empty delay send one value, 3 up', JSON.stringify(writes) === '[13]', writes);
+        await delay.click(); const d = await delay.boundingBox(); await native.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+        await native.mouse.wheel(0, -100); await native.waitForTimeout(200);
+        await native.locator('fp400-zone-card h1').click(); await native.waitForTimeout(1200);
+        writes = await native.evaluate(() => window.__sim.calls.map(c => c.value));
+        check('WEAKSTEP10 (B1) and a wheel over it sends nothing', JSON.stringify(writes) === '[13]' && await delay.inputValue() === '13', writes);
+        noErrors('WEAKSTEP11', native); await native.close();
+    },
+    async WEAKHELD() { // B3: someone sitting still keeps a faded dot in the zone the sensor still holds; an empty room shows none
+        const page = await open('?held=1');
+        const look = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, held = [...r.querySelectorAll('#targets .target.held')];
+            return {held: held.length, all: r.querySelectorAll('#targets .target').length, at: held.map(g => [Number(g.querySelector('circle').getAttribute('cx')), -Number(g.querySelector('circle').getAttribute('cy'))]),
+                opacity: held[0] ? getComputedStyle(held[0]).opacity : null, pill: r.querySelector('#live').textContent.trim()}; });
+        let v = await look();
+        check('WEAKHELD1 (B3) positions paused: the dot at the occupied desk stays, faded; the one outside every zone does not', v.held === 1 && v.all === 1 && JSON.stringify(v.at) === '[[-25,82]]' && v.opacity === '0.45' && v.pill === 'Positions paused', v);
+        await clickAt(page, -25, 82);
+        check('WEAKHELD2 (B3) a held dot is not picked (Forget and Ignore stay for live dots)', (await st(page)).target === null, await st(page));
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'), id = 'binary_sensor.0x54ef440000000001_software_zone_1_occupancy'; c.hass.states[id] = {...c.hass.states[id], state: 'off'}; c.hass = {...c.hass}; });
+        await page.waitForTimeout(200);
+        v = await look();
+        check('WEAKHELD3 (B3) once the sensor holds the room empty, no dot is left: the last positions would be ghosts', v.all === 0 && v.pill === 'Positions paused', v);
+        noErrors('WEAKHELD4', page); await page.close();
+    },
+    async WEAKMAP() { // B4 B5 B6 B9 B10: wheel steps, handles in Draw, a discarded new zone, the map key and Areas closed
+        const page = await open();
+        const view = () => page.evaluate(() => ({...document.querySelector('fp400-zone-card').view}));
+        let p = await screen(page, 0, 400); await page.mouse.move(p.x, p.y);
+        const v0 = await view();
+        for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -4);
+        await page.waitForTimeout(100);
+        const v1 = await view();
+        check('WEAKMAP1 (B4) ten small touchpad steps zoom a little, not to the limit', v1.width < v0.width && v1.width > 0.9 * v0.width, {v0, v1});
+        await page.mouse.wheel(0, -100); await page.waitForTimeout(100);
+        const v2 = await view();
+        check('WEAKMAP2 (B4) one mouse-wheel notch still zooms by 15%', Math.abs(v1.width / v2.width - 1.15) < 0.01, {v1, v2});
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -400, y: -50, width: 800, height: 900}; c.render(); });
+        const map = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, shape = r.querySelector('#zones [data-map-zone="1"] .zone-shape');
+            return {handles: r.querySelectorAll('#zones [data-map-zone="1"] [data-handle]').length, cursor: getComputedStyle(shape).cursor, hint: r.querySelector('#map-hint').classList.contains('show') ? r.querySelector('#map-hint').textContent : null}; });
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        let m = await map();
+        check('WEAKMAP3 (B5) a picked zone has its corners to resize and a move cursor', m.handles === 4 && m.cursor === 'move', m);
+        await btn(page, 'draw').click();
+        m = await map();
+        check('WEAKMAP4 (B5) in Draw zone it has no corners and no move cursor: a drag there draws', m.handles === 0 && m.cursor === 'crosshair', m);
+        await btn(page, 'draw').click();
+        m = await map();
+        check('WEAKMAP5 (B5) Cancel draw gives the corners back to the zone still picked', m.handles === 4 && (await st(page)).selected === 1, m);
+        await btn(page, 'areas').click();
+        m = await map();
+        check('WEAKMAP6 (B5) in Areas a zone has no move cursor either', m.cursor === 'crosshair', m);
+        await btn(page, 'areas').click();
+        const bar = () => page.evaluate(() => document.querySelector('fp400-zone-card').shadowRoot.querySelector('#savebar').dataset.state);
+        let s = await st(page);
+        check('WEAKMAP7 (B10) Done with nothing painted closes Areas without a toast in the far corner', s.mode === 'select' && await bar() === 'idle' && s.message === 'Areas closed.', {s, bar: await bar()});
+        await btn(page, 'draw').click(); await drag(page, [-300, 600], [-150, 750]);
+        s = await st(page);
+        check('WEAKMAP8 a new zone is drawn and picked', s.selected === 3 && s.mode === 'select', s);
+        await btn(page, 'discard').click();
+        s = await st(page); m = await map();
+        check('WEAKMAP9 (B6) Discard of a new zone lets go of it: no hint about dragging a zone that is gone', s.selected === null && m.hint === null && /blank|Select a zone/.test(s.inspector), {s, m});
+        await btn(page, 'draw').click(); await drag(page, [-300, 600], [-150, 750]); await btn(page, 'delete').click();
+        s = await st(page); m = await map();
+        check('WEAKMAP10 (B6) so does Delete of a new zone', s.selected === null && m.hint === null && s.message === 'New zone removed.', {s, m});
+        await btn(page, 'legend').click();
+        await page.locator('fp400-zone-card .zone-row[data-zone="2"]').click();
+        const legend = await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {open: Boolean(c.legendOpen), hidden: c.shadowRoot.querySelector('#legend').hidden, selected: c.selected}; });
+        check('WEAKMAP11 (B9) a click on a zone in the list closes the map key, like a click on the map', !legend.open && legend.hidden && legend.selected === 2, legend);
+        noErrors('WEAKMAP12', page); await page.close();
+    },
+    async WEAKKEYS() { // B7 B8: Esc closes Settings and lets go of a zone; Save and Discard from the keyboard keep the focus in the card
+        const page = await open('?latency=150');
+        await btn(page, 'settings').first().click();
+        await btn(page, 'learn').focus(); await page.keyboard.press('Escape');
+        let s = await st(page);
+        check('WEAKKEYS1 (B7) Esc in Settings closes it, and the keyboard goes back to the Settings button', s.panel === 'zones' && await focused(page) === 'button[action=settings]', {s, focus: await focused(page)});
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        await page.keyboard.press('Escape');
+        s = await st(page);
+        check('WEAKKEYS2 (B7) Esc lets go of the picked zone, from its row too', s.selected === null && await focused(page) === 'button[zone=1]', {s, focus: await focused(page)});
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        const name = page.locator('fp400-zone-card input[data-field="name"]');
+        await name.fill('Desk corner'); await name.press('Enter');
+        await page.keyboard.press('Escape'); // in the field: only the field's
+        check('WEAKKEYS3 (B7) Esc never throws an edit away', (await page.evaluate(() => document.querySelector('fp400-zone-card').dirty.size)) === 1 && (await st(page)).selected === 1);
+        await btn(page, 'discard').focus(); await page.keyboard.press('Enter');
+        s = await st(page);
+        check('WEAKKEYS4 (B8) Discard from the keyboard leaves the focus on the zone, not outside the card', s.message === 'Changes discarded.' && await focused(page) === 'button[zone=1]', {s, focus: await focused(page)});
+        await page.keyboard.press('ArrowRight');
+        check('WEAKKEYS5 (B8) so the arrows still move it', (await page.evaluate(() => document.querySelector('fp400-zone-card').drafts[1].x_min)) === -65);
+        await btn(page, 'save').focus(); await page.keyboard.press('Enter');
+        await waitIdle(page);
+        check('WEAKKEYS6 (B8) Save from the keyboard too', /^Saved/.test((await st(page)).message) && await focused(page) === 'button[zone=1]', {s: await st(page), focus: await focused(page)});
+        await page.keyboard.press('Escape');
+        check('WEAKKEYS7 (B8) and Esc still reaches the card', (await st(page)).selected === null);
+        noErrors('WEAKKEYS8', page); await page.close();
     },
     // Review 2026-12-24 (look): the owner's panel view at 2276 x 1300, narrow dashboard columns, his iPhone, themes and tags.
     async LOOKPANEL() { // L1 L2 L3 L4 L5 L9 L14 L15: a panel view gives the card the whole page, and nothing pokes out of it
