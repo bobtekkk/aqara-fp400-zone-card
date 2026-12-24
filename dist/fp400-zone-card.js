@@ -43,7 +43,7 @@ export const SETTINGS = [
 ];
 // Settings that move the whole map. With zone or area edits waiting they would land somewhere else on it, so they wait
 // until those are saved or discarded (F21).
-const MAP_SETTINGS=['installation_mode','side_installation','map_rotation'];
+const MAP_SETTINGS=['installation_mode','side_installation','coordinate_reverse','map_rotation'];
 // What the card names a zone's entities in Home Assistant, e.g. "Desk occupancy". The configuration is named last: its
 // name tells which zone name the others were given (nameEntities).
 const ENTITY_NAMES = [['binary_sensor','occupancy','occupancy','occupancy'],['binary_sensor','available','tracking available'],['sensor','count','people'],['sensor','activity','activity'],['text','config','zone configuration']];

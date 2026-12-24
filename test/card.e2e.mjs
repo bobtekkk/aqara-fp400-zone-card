@@ -437,15 +437,15 @@ const scenarios = {
     },
     async ML() { // review 12-24 F21: settings that move the whole map wait while edits are unsaved, with a note that says why
         const page = await open('?latency=100');
-        const keys = ['installation_mode', 'side_installation', 'map_rotation', 'installation_height', 'presence_sensitivity'];
+        const keys = ['installation_mode', 'side_installation', 'coordinate_reverse', 'map_rotation', 'installation_height', 'presence_sensitivity'];
         const locked = async () => JSON.stringify(await Promise.all(keys.map(k => setting(page, k).isDisabled())));
         const note = page.locator('fp400-zone-card .lock-note'), text = 'Save or discard your changes before you change how the sensor is mounted or turn the map.';
         await btn(page, 'areas').click(); await drag(page, [-300, 250], [-150, 400]);
         await page.locator('fp400-zone-card header [data-action="settings"]').click();
-        check('ML1 with an area edit unsaved, Mounted on, Wall position and Turn the map are off; the others work', await locked() === '[true,true,true,false,false]', await locked());
+        check('ML1 with an area edit unsaved, Mounted on, Wall position, Swap left and right and Turn the map are off; the others work', await locked() === '[true,true,true,true,false,false]', await locked());
         check('ML2 a visible note says to save or discard first', await note.count() === 1 && await note.isVisible() && await note.textContent() === text, await note.count());
         await btn(page, 'discard').click();
-        check('ML3 after Discard they work again and the note is gone', await locked() === '[false,false,false,false,false]' && await note.count() === 0, await locked());
+        check('ML3 after Discard they work again and the note is gone', await locked() === '[false,false,false,false,false,false]' && await note.count() === 0, await locked());
         await setting(page, 'installation_mode').selectOption('ceiling'); await waitMessage(page, /Saved: Mounted on/);
         const c = await calls(page);
         check('ML4 and apply right away, with no question', c.length === 1 && c[0].service === 'select_option' && c[0].entity_id === 'select.installation_mode' && c[0].option === 'ceiling', c);
@@ -453,9 +453,9 @@ const scenarios = {
         await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
         const name = page.locator('fp400-zone-card input[data-field="name"]'); await name.fill('Office'); await name.press('Enter');
         await page.locator('fp400-zone-card header [data-action="settings"]').click();
-        check('ML5 a zone edit holds them too', await locked() === '[true,true,true,false,false]' && await note.isVisible(), await locked());
+        check('ML5 a zone edit holds them too', await locked() === '[true,true,true,true,false,false]' && await note.isVisible(), await locked());
         await btn(page, 'save').click(); await waitIdle(page);
-        check('ML6 and once it is saved they work again', await locked() === '[false,false,false,false,false]' && await note.count() === 0, await locked());
+        check('ML6 and once it is saved they work again', await locked() === '[false,false,false,false,false,false]' && await note.count() === 0, await locked());
         noErrors('ML7', page); await page.close();
     },
     async NP() { // review 12-24 F14: sensor-zone Paint and Erase stay on after a stroke and show which one is on, like area painting
@@ -1163,7 +1163,9 @@ const scenarios = {
         await page.waitForFunction(() => document.querySelector('fp400-zone-card').shadowRoot.querySelector('[data-action="learn"]').disabled, null, {timeout: 2000}).catch(() => {});
         s = await look();
         check('F11.2 a deliberate second press starts learning, and the button says so and is turned off', await presses() === 1 && s.label === 'Learning…' && s.disabled, s);
-        const box = await learn.boundingBox();
+        // The panel is redrawn when the sensor answers, so wait for the button to be on screen before pressing it.
+        let box = null;
+        for (let i = 0; i < 20 && !box; i++) { box = await learn.boundingBox(); if (!box) await page.waitForTimeout(100); }
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
         check('F11.3 a press while it learns sends nothing', await presses() === 1, await calls(page));
         await waitMessage(page, /^Room learning finished\.$/, 8000);

@@ -19,6 +19,7 @@ function card(){
     states['select.fp_installation_mode']={state:'wall',attributes:{options:['wall','ceiling']}};
     states['select.fp_side_installation']={state:'wall',attributes:{options:['wall','left_corner','right_corner']}};
     states['number.fp_map_rotation']={state:'0',attributes:{min:-180,max:180}};
+    states['select.fp_coordinate_reverse']={state:'disabled',attributes:{options:['disabled','enabled','auto']}};
     states['select.fp_presence_sensitivity']={state:'medium',attributes:{options:['low','medium','high']}};
     c.calls=[];
     c._hass={user:{is_admin:false},states,callService:async(domain,service,data)=>{c.calls.push({domain,service,...data});if(domain==='select')states[data.entity_id]={...states[data.entity_id],state:data.option};}};
@@ -54,14 +55,14 @@ test('F19: a failed or unconfirmed area save stays in Areas with its edits; only
     await c.save();assert.equal(c.mode,'select');assert.equal(c.dirty.has(1),true);
 });
 
-test('F21: Mounted on, Wall position and Turn the map wait while zone or area edits are unsaved; other settings do not',async()=>{
+test('F21: Mounted on, Wall position, Swap left and right and Turn the map wait while zone or area edits are unsaved; other settings do not',async()=>{
     const c=card(),row=(domain,key,extra)=>c.settingRow(domain,key,'Label',extra);
     const mounted=()=>row('select','installation_mode',{wall:'Wall',ceiling:'Ceiling'}),side=()=>row('select','side_installation',{wall:'Flat on the wall',left_corner:'Left corner',right_corner:'Right corner'});
-    const turn=()=>row('number','map_rotation',{unit:'°'}),sensitivity=()=>row('select','presence_sensitivity',{low:'Low',medium:'Medium',high:'High'});
+    const turn=()=>row('number','map_rotation',{unit:'°'}),swap=()=>row('select','coordinate_reverse',{disabled:'No',enabled:'Yes',auto:'Automatic'}),sensitivity=()=>row('select','presence_sensitivity',{low:'Low',medium:'Medium',high:'High'});
     const off=html=>/<(select|input)[^>]* disabled/.test(html);
-    assert.deepEqual([mounted(),side(),turn(),sensitivity()].map(off),[false,false,false,false],'nothing unsaved: all work');
+    assert.deepEqual([mounted(),side(),swap(),turn(),sensitivity()].map(off),[false,false,false,false,false],'nothing unsaved: all work');
     c.mark(1,{...desk,name:'Office'});
-    assert.deepEqual([mounted(),side(),turn(),sensitivity()].map(off),[true,true,true,false],'a zone edit waits');
+    assert.deepEqual([mounted(),side(),swap(),turn(),sensitivity()].map(off),[true,true,true,true,false],'a zone edit waits');
     c.panel='settings';c.renderSettings();
     assert.match(c.els['#settings'].innerHTML,/<p class="small-note lock-note">Save or discard your changes before you change how the sensor is mounted or turn the map\.<\/p>/);
     await c.applySetting({dataset:{setting:'select.fp_installation_mode'},value:'ceiling'});
