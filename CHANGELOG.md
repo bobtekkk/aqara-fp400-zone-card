@@ -22,6 +22,7 @@ Only the card changed. The converter is the one from 0.8.0 with a new version nu
 - **In a panel view the card fills the whole page**, instead of stopping at 1440 px with empty bands on both sides.
 - **A narrow card gets the phone layout**: in a dashboard column under about 760 px the map sits above the zone list instead of being squeezed beside it.
 - **The zone type switch only shows when the sensor has native zones** (native_zones on in Zigbee2MQTT), so it no longer takes the first spot as a button that does nothing.
+- **The zone list and Settings are the same width**, so the map no longer shrinks when Settings opens.
 - **Calmer map:** the ignore-spot hatch is softer, and the sensor's view on the map matches where it really sees people.
 
 ### Fixed

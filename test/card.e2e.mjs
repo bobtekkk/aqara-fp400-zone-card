@@ -1871,6 +1871,17 @@ const scenarios = {
             noErrors(`LOOKPANEL12 ${tag}`, page); await page.close();
         }
     },
+    async SIDEWIDTH() { // the zone list and Settings are the same width, so the map keeps its size when Settings opens
+        for (const viewport of [{width: 2276, height: 1300}, {width: 1280, height: 900}]) {
+            const page = await open('?panel&mqtt&admin&tick=600000', {viewport});
+            const w = () => page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {side: Math.round(r.querySelector('.sidebar').getBoundingClientRect().width), map: Math.round(r.querySelector('svg.map').getBoundingClientRect().width)}; });
+            const zones = await w();
+            await btn(page, 'settings').first().click(); await page.waitForTimeout(300);
+            const settings = await w();
+            check(`SIDEWIDTH at ${viewport.width} px Settings is as wide as Your zones, and the map keeps its width`, zones.side === 340 && settings.side === zones.side && settings.map === zones.map, {zones, settings});
+            noErrors(`SIDEWIDTH ${viewport.width}`, page); await page.close();
+        }
+    },
     async LOOKSTEADY() { // review of the weak-spot fixes: a parent that sizes by content still shows the card; translated rows keep one height
         let page = await open('?panel&width=900&mqtt&admin&tick=600000', {viewport: {width: 1440, height: 900}});
         const width = await page.evaluate(() => document.querySelector('fp400-zone-card').getBoundingClientRect().width);
@@ -1900,7 +1911,7 @@ const scenarios = {
                 return {card: w('ha-card'), map: w('svg.map'), side: w('.sidebar'), main: getComputedStyle(r.querySelector('.main')).display, narrow: c.narrow(), open: r.querySelector('details.geo') ? r.querySelector('details.geo').open : null};
             });
             check(`LOOKNARROW (L6) ${what}: ${narrow ? 'the phone layout, the map as wide as the card' : 'the map beside the side panel'}`,
-                narrow ? v.main === 'block' && v.narrow && v.map >= v.card - 20 : v.main === 'grid' && !v.narrow && v.side === 300 && v.map > 600, v);
+                narrow ? v.main === 'block' && v.narrow && v.map >= v.card - 20 : v.main === 'grid' && !v.narrow && v.side === 340 && v.map > 600, v);
             noErrors(`LOOKNARROW ${what}`, page); await page.close();
         }
     },

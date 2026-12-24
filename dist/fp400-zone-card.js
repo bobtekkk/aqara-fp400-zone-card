@@ -401,8 +401,8 @@ header{position:relative}
 .tracking-help:not([hidden]){margin:0 12px 10px;padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--warn) 14%,var(--fp-bg));color:var(--warn-ink);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
 /* The side panel is as tall as what it holds (it scrolls when that is more than the card), so the save bar comes right
    under the zone just edited, not in the far corner of a tall card. */
-.main{display:grid;grid-template-columns:minmax(0,1fr) var(--side,300px);grid-template-rows:minmax(0,max-content) auto 1fr;column-gap:14px;flex:1;min-height:0;padding:0 12px 12px}
-ha-card.settings-open{--side:380px}
+.main{display:grid;grid-template-columns:minmax(0,1fr) var(--side,340px);grid-template-rows:minmax(0,max-content) auto 1fr;column-gap:14px;flex:1;min-height:0;padding:0 12px 12px}
+/* The zone list and Settings share one width, so the map does not jump when Settings opens or closes. */
 .canvas-panel{grid-column:1;grid-row:1/-1;min-width:0;min-height:0;display:flex;flex-direction:column;border-radius:14px;overflow:hidden;background:var(--map-bg)}
 .map-wrap{flex:1;min-height:240px;position:relative;overflow:hidden}
 .map-canvas{position:absolute;inset:0;overflow:hidden}
