@@ -44,6 +44,7 @@ export const SETTINGS = [
 // Settings that move the whole map. With zone or area edits waiting they would land somewhere else on it, so they wait
 // until those are saved or discarded (F21).
 const MAP_SETTINGS=['installation_mode','side_installation','coordinate_reverse','map_rotation'];
+const MAP_SETTING_ENTITIES=[['select','installation_mode'],['select','side_installation'],['select','coordinate_reverse'],['number','map_rotation']];
 // What the card names a zone's entities in Home Assistant, e.g. "Desk occupancy". The configuration is named last: its
 // name tells which zone name the others were given (nameEntities).
 const ENTITY_NAMES = [['binary_sensor','occupancy','occupancy','occupancy'],['binary_sensor','available','tracking available'],['sensor','count','people'],['sensor','activity','activity'],['text','config','zone configuration']];
@@ -369,7 +370,7 @@ ha-card.settings-open{--side:380px}
 .map:focus-visible:not(.by-pointer){outline:2px solid color-mix(in srgb,var(--accent-ink) 55%,transparent);outline-offset:-2px}
 .map.draw,.map.areas{cursor:crosshair}
 .map.panning{cursor:grabbing}
-.map .zone-shape,.map .zone-label{cursor:move}
+.map .zone-shape{cursor:move}.map .zone-label{pointer-events:none}
 .map .native .cell{cursor:pointer}
 .map [data-handle=nw],.map [data-handle=se]{cursor:nwse-resize}
 .map [data-handle=ne],.map [data-handle=sw]{cursor:nesw-resize}
@@ -572,7 +573,7 @@ select option{background:var(--fp-bg);color:var(--ink)}
 .target-actions{display:flex;flex-direction:column;gap:8px}
 .target-actions .btn{justify-content:flex-start}
 .toggle-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px;margin:0 0 12px;padding:10px 12px;border-radius:12px;background:var(--raised)}
-.toggle-row>span:first-child{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500}
+.toggle-label{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;cursor:pointer}.toggle-label>span:first-child{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500}
 .toggle-row .small-note{grid-column:1/-1;margin:0}
 .confirm{display:flex;align-items:flex-start;gap:10px;margin:0 0 12px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--warn) 13%,var(--fp-bg));font-size:13px;line-height:1.45;cursor:pointer}
 .confirm input{appearance:none;-webkit-appearance:none;display:grid;place-content:center;width:20px;height:20px;margin:0;flex-shrink:0;border-radius:6px;box-shadow:inset 0 0 0 2px var(--muted);cursor:pointer}
@@ -885,7 +886,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         return null;
     }
     connectedCallback(){this.clock??=setInterval(()=>{if(this.mounted){this.offCheck();this.renderLive();this.renderBar();this.applyTheme();}},1000);if(this.mounted)this.resizeObs?.observe(this.svg);this.listenOutside(true);void this.ensureTrackingSubscription();}
-    disconnectedCallback(){clearInterval(this.clock);this.clock=null;clearTimeout(this.learnTimer);clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.resizeObs?.disconnect();this.listenOutside(false);this.stopTrackingSubscription();}
+    disconnectedCallback(){clearInterval(this.clock);this.clock=null;clearTimeout(this.learnTimer);this.learnArmed=false;clearTimeout(this.learnResultTimer);this.learnBefore=undefined;this.resizeObs?.disconnect();this.listenOutside(false);this.stopTrackingSubscription();}
     // Esc still reaches the card when a click on it left the keyboard focus nowhere (on a plain part of the card, or on a
     // control that was drawn anew), until something else is used (F3). The arrows do not: there they scroll the page.
     listenOutside(on){
@@ -936,6 +937,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     // A field in this part holds typed text that is not applied yet, or a select there has the focus (it may be open), so
     // drawing the part anew would lose it. Anything else keeps the focus when it is drawn anew (keepFocus).
     inside(selector){
+        // A button being pressed is not replaced under the pointer, or its click would be lost; the panel is drawn once the press ends.
+        if(this.pressing&&Date.now()-this.pressAt<5000&&this.shadowRoot.querySelector(selector)?.contains(this.pressing)){this.pressedLate=true;return true;}
         const a=this.shadowRoot.activeElement;if(!a?.matches?.('input,select,textarea')||!this.shadowRoot.querySelector(selector).contains(a))return false;
         return a.localName==='select'||(a.type==='checkbox'?a.checked!==a.defaultChecked:a.value!==a.defaultValue);
     }
@@ -949,6 +952,10 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const hint=e.target.closest('.hint[data-hint]');if(hint){hint.classList.toggle('open');(this.openHints??=new Set())[hint.classList.contains('open')?'add':'delete'](hint.dataset.hint);return;}
             const b=e.target.closest('[data-action]');if(b&&!b.disabled){if(b.dataset.action==='ignore-target')this.clickGuard={until:Date.now()+700,x:e.clientX,y:e.clientY};this.action(b.dataset.action,b);}const row=e.target.closest('[data-zone]');if(row&&!this.saving){this.closeAreas();this.selected=Number(row.dataset.zone);this.target=null;this.mode='select';this.render();}});
         this.shadowRoot.addEventListener('keydown',e=>this.keyDown(e));
+        // A press on a panel control, from pointer down until its click has run (see inside()).
+        this.shadowRoot.addEventListener('pointerdown',e=>{if(!e.composedPath().includes(this.svg)){this.pressing=e.target.closest?.('button,label,[data-action]')??null;this.pressAt=Date.now();}});
+        const released=()=>{if(!this.pressing)return;setTimeout(()=>{this.pressing=null;if(this.pressedLate){this.pressedLate=false;if(this.mounted&&!this.drag){if(!this.inside('#inspector'))this.renderInspector();if(this.panel==='settings'&&!this.inside('#settings'))this.renderSettings();}}},0);};
+        this.shadowRoot.addEventListener('pointerup',released);this.shadowRoot.addEventListener('pointercancel',released);
         // Where the keyboard focus is in the card, or was until it moved on (keepFocus).
         this.shadowRoot.addEventListener('focusin',e=>{this.focusFrom=e.target;});
         this.shadowRoot.addEventListener('focusout',e=>{if(!e.relatedTarget||!this.shadowRoot.contains(e.relatedTarget))this.focusFrom=null;});
@@ -1067,6 +1074,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
     mark(id,z){const unchanged=this.same(z,this.saved[id]);if(!this.dirty.has(id))this.base[id]=clone(this.saved[id]);this.drafts[id]=z;if(unchanged){this.dirty.delete(id);delete this.base[id];}else this.dirty.add(id);this.notice(this.dirty.size?trn(this.dirty.size,'{n} zone with unsaved changes.','{n} zones with unsaved changes.'):tr('All changes are saved.'));}
     action(action,el){
         if(action==='draw-first')action='draw';
+        // While a setting that moves the whole map is being confirmed, nothing is drawn on the old map.
+        if(['draw','areas','native-paint'].includes(action)&&this.mode==='select'&&this.mapMoving()){this.notice(tr('Wait a moment: the sensor is still confirming how it is mounted.'),'error');return;}
         // Only what the card shows: the phone's extra buttons and the map key.
         if(action==='more'){this.moreOpen=!this.moreOpen;this.renderButtons();return;}
         if(action==='legend'){this.legendOpen=!this.legendOpen;this.renderButtons();return;}
@@ -1185,7 +1194,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         // A second finger (or a palm) must not take over a drag that is already running.
         if(this.saving||event.button>0||(this.drag&&this.drag.pointer!==event.pointerId))return;
         const p=this.point(event),handle=event.target.closest('[data-handle]'),zone=event.target.closest('[data-map-zone]'),dot=event.target.closest('[data-target]');
-        const from={clientStart:{x:event.clientX,y:event.clientY},moved:false,pointer:event.pointerId};
+        const from={clientStart:{x:event.clientX,y:event.clientY},moved:false,pointer:event.pointerId,touch:event.pointerType==='touch',at:Date.now()};
+        // A setting that moves the whole map is being confirmed: the map can be looked at, not drawn on or edited.
+        if(this.mapMoving()&&(this.mode!=='select'||zone&&!dot&&!touch)){event.preventDefault();this.notice(tr('Wait a moment: the sensor is still confirming how it is mounted.'),'error');return;}
         if(this.native&&(this.mode==='draw'||this.mode==='native-paint')){
             const id=this.mode==='draw'?this.freeId():this.selected;if(id===null||!this.nativeEditable(id))return;
             this.drag={kind:'native-paint',id,start:p,original:clone(this.drafts[id]),prevSelected:this.selected,tool:this.mode==='draw'?'add':this.nativeTool,...from};this.selected=id;
@@ -1220,8 +1231,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
         if(this.touches.size<2)return false;
         if(this.pinch||this.touches.size>2)return true;
-        // A palm next to a finger that is already drawing or moving something does not take over (test R).
-        const d=this.drag;if(d&&d.moved&&d.kind!=='tap')return true;
+        // A palm next to a finger that is already drawing or moving something does not take over (test R). A second finger
+        // that lands soon after the first is a pinch, even if the first one slid a little: its move is undone.
+        const d=this.drag;if(d&&d.moved&&d.kind!=='tap'&&!(d.touch&&['move','resize','pan'].includes(d.kind)&&Date.now()-d.at<300))return true;
         if(d)this.dropDrag(d);
         const [a,b]=[...this.touches.values()],mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
         this.pinch={ids:[...this.touches.keys()],dist:Math.max(Math.hypot(a.x-b.x,a.y-b.y),1),view:{...this.view},at:this.point({clientX:mid.x,clientY:mid.y})};
@@ -1358,10 +1370,12 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             if(this.mode==='areas'){this.closeAreas();this.render();return;}
             this.mode='select';this.target=null;this.render();return;
         }
-        // The other keys work the map: on the map itself, on the card's other controls (but not in Settings, nor while typing
-        // in a field), and from the page when the card was used last.
-        const map=event.target===this.svg;
-        if(!map&&!outside&&(field||event.target?.closest?.('#settings')))return;
+        // The other keys work the selected zone.
+        // Only on the map itself, or on the selected zone's own row in the list; never with Ctrl, Alt or Meta held, which
+        // belong to the browser (Alt+Left is Back, Ctrl+Backspace deletes a word).
+        const map=event.target===this.svg,row=event.target?.closest?.('.zone-row');
+        if(event.altKey||event.ctrlKey||event.metaKey)return;
+        if(!map&&!(row&&Number(row.dataset.zone)===this.selected))return;
         // Delete and Backspace do what the Delete zone button does, while it is there to press (F22). Save still applies it.
         // Only from inside the card: a key pressed elsewhere on the page never removes a zone.
         if(event.key==='Delete'||event.key==='Backspace'){
@@ -1370,7 +1384,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             if(this.drag||!button||button.disabled||!button.getClientRects().length)return;
             event.preventDefault();this.action('delete',button);return;
         }
-        const z=this.drafts[this.selected];if(this.native||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+        const z=this.drafts[this.selected];if(this.native||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)||this.mapMoving())return;
         // The card opens with nothing selected: the first arrow on the map picks the first zone, the next ones move it.
         if(!z){const first=[1,2,3,4,5,6,7,8].find(id=>this.drafts[id]);if(map&&first&&this.mode==='select'){event.preventDefault();this.selected=first;this.target=null;this.render();}return;}
         event.preventDefault();const step=event.shiftKey?10:(this.snap||10);
@@ -1571,6 +1585,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
             const problem=this.deviceNote??this.loadingProblem();
             if(problem!==this.lastProblem){this.lastProblem=problem;this.notice(problem,'error');}
         }
+        // Back from offline before the usual wait is over: the offline line goes, and the card waits for the zones as usual.
+        else if(!this.firstFit&&this.lastProblem&&this.wasOffline&&!this.offline()){this.lastProblem=null;this.notice(tr('Loading your saved zones…'));}
+        this.wasOffline=!this.firstFit&&this.offline();
         if(!this.drag){this.renderList();if(this.target!==null&&!this.inside('#inspector'))this.renderInspector();}
     }
     loadingProblem(){
@@ -1637,7 +1654,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         const confirm=overwrite?`<label class="confirm"><input type="checkbox" data-overwrite="${id}" ${this.overwriteNative.has(id)?'checked':''} ${this.saving?'disabled':''}/><span>${tr('I confirm writing or deleting sensor zone {id}.',{id})}</span></label>`:'';
         const del=z?`<button class="btn text danger" data-action="delete" ${off}>${icon('trash')}<span>${tr('Delete zone')}</span></button>`:'';
         setHtml(el,(id?`<div class="inspector-head"><h2 class="section-title"><span class="cap">${tr('SENSOR ZONE')}</span></h2>${del}</div>`:'')+
-            (z?`${unknown?`<p class="small-note">${tr('The sensor geometry for this slot is not confirmed. Paint a replacement only if you intend to write this slot.')}</p>`:`${input(tr('Name'),'name',z.name,'text','maxlength="32"')}${this.state('switch','people_only')===undefined?'':`<label class="toggle-row"><span>${icon('bed')}${tr('Bed zone')}</span><input type="checkbox" role="switch" data-field="bed" data-for="${id}" ${z.type==='bed'?'checked':''} ${off}/><span class="small-note">${tr('Newer sensor firmware (0062 and later) watches a bed more closely for someone asleep.')}</span></label>`}${timeoutField}<p class="small-note">${trn(maskBits(z.mask_hex).size,'{n} cell · 0.5 m grid.','{n} cells · 0.5 m grid.')}</p>`}${confirm}<div class="segmented">${tool('add',tr('Paint'),'brush',off)}${tool('remove',tr('Erase'),'eraser',unknown?'disabled':off)}</div>`
+            (z?`${unknown?`<p class="small-note">${tr('The sensor geometry for this slot is not confirmed. Paint a replacement only if you intend to write this slot.')}</p>`:`${input(tr('Name'),'name',z.name,'text','maxlength="32"')}${this.state('switch','people_only')===undefined?'':`<div class="toggle-row"><label class="toggle-label"><span>${icon('bed')}${tr('Bed zone')}</span><input type="checkbox" role="switch" data-field="bed" data-for="${id}" ${z.type==='bed'?'checked':''} ${off}/></label><span class="small-note">${tr('Newer sensor firmware (0062 and later) watches a bed more closely for someone asleep.')}</span></div>`}${timeoutField}<p class="small-note">${trn(maskBits(z.mask_hex).size,'{n} cell · 0.5 m grid.','{n} cells · 0.5 m grid.')}</p>`}${confirm}<div class="segmented">${tool('add',tr('Paint'),'brush',off)}${tool('remove',tr('Erase'),'eraser',unknown?'disabled':off)}</div>`
             :`<p class="small-note">${id&&this.dirty.has(id)?tr('This zone will be removed when you save.'):tr('Draw a sensor zone, or select one to paint or erase 0.5 m cells. Software zones stay separate.')}</p>${confirm}`)+
             (this.nativeStatus(id)==='error'&&error?`<p class="error-note">${escapeHTML(error)}</p>`:'')+(z?'':this.areasSummary()));
     }
@@ -1690,6 +1707,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         return `<label class="setting"${tip}><span>${label}<span class="sr"> · ${unit}</span></span><span class="input-wrap"><input type="number" ${attrs} min="${min/scale}" max="${(a.max??65535)/scale}" step="1" value="${s.state!==''&&Number.isFinite(value)?value/scale:''}"><i class="suffix">${unit}</i></span></label>${note}`;
     }
     mapLocked(key){return MAP_SETTINGS.includes(key)&&this.pendingCount()>0;}
+    // A setting that moves the whole map is still waiting for the sensor's confirmation.
+    mapMoving(){return MAP_SETTING_ENTITIES.some(([domain,key])=>this.busy?.[this.entity(domain,key)]);}
     // Settings apply at once and count as done only when the sensor's reported state matches.
     async applySetting(input,descriptor){
         const id=input.dataset.setting;if(!id||this.busy[id])return;
@@ -2217,6 +2236,7 @@ export const TRANSLATIONS={
         'Room learning finished.':'Apprendimento della stanza finito.',
         'Leave the room empty, then press again. It takes about 10 seconds.':'Lascia la stanza vuota, poi premi di nuovo. Ci vogliono circa 10 secondi.',
         'Learning…':'Sto imparando…',
+        'Wait a moment: the sensor is still confirming how it is mounted.':'Un momento: il sensore sta ancora confermando come è montato.',
         'Learning the room. Stay out for about 10 seconds.':'Sto imparando la stanza. Resta fuori per circa 10 secondi.',
         'No learning result from the sensor after 30 seconds. Try again with the room empty.':'Nessun risultato dal sensore dopo 30 secondi. Riprova con la stanza vuota.',
         'Asked the sensor to forget target {n}…':'Chiesto al sensore di dimenticare il rilevamento {n}…',

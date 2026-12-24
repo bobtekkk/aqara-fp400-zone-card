@@ -93,3 +93,9 @@ test('Read settings rests for a moment after a press, so a double-click asks onl
     const third=c.refresh();t.mock.timers.tick(1500);await third;
     assert.equal(sent.length,2,'a later click asks again');
 });
+// Review 12-24: a half-done Learn does not survive the card leaving the page, so a later single press only asks again.
+test('leaving the page forgets a Learn that was asked but not confirmed',async()=>{
+    const c=learner();c.learnBefore=undefined;
+    await c.learn();assert.equal(c.learnArmed,true);
+    c.disconnectedCallback();assert.equal(c.learnArmed,false);
+});

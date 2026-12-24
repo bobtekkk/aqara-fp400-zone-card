@@ -90,3 +90,11 @@ test('F14: sensor-zone Paint stays on after a stroke, until the other tool, the 
     paint('add');c.action('delete');assert.equal(c.mode,'select','a deleted zone is not painted back');
     c.action('discard');paint('add');c.keyDown({key:'Escape',target:c.svg});assert.equal(c.mode,'select');
 });
+// Review 12-24: while a setting that moves the whole map waits for the sensor, nothing is drawn on the old map.
+test('Draw zone and Areas wait while Mounted on or Turn the map is being confirmed',()=>{
+    const c=card();
+    c.busy={'select.fp_installation_mode':true};
+    c.action('draw');assert.equal(c.mode,'select');assert.match(c.message,/still confirming how it is mounted/);
+    c.action('areas');assert.equal(c.mode,'select');
+    c.busy={};c.action('draw');assert.equal(c.mode,'draw','once it is confirmed, they work');
+});

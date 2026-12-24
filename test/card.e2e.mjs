@@ -1312,6 +1312,83 @@ const scenarios = {
         check('L12.7 live positions are back too', pill.trim() === 'Live · 2 targets', pill);
         noErrors('L12.8', page); await page.close();
     },
+    async REV() { // independent review 12-24: keys only work the zone they are meant for, presses are not lost, tags let clicks through
+        let page = await open('?latency=100&tick=600000');
+        const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {selected: c.selected, desk: c.drafts[1], bed: c.drafts[2], dirty: c.dirty.size}; });
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        await page.keyboard.press('Tab');
+        const onBed = await page.evaluate(() => document.querySelector('fp400-zone-card').shadowRoot.activeElement?.dataset?.zone);
+        await page.keyboard.press('Delete');
+        let v = await look();
+        check('REV1 Delete on another zone\'s row removes nothing (it used to remove the selected zone)', onBed === '2' && v.desk && v.bed && v.dirty === 0, {onBed, v});
+        await btn(page, 'zoom-in').click();
+        await page.keyboard.press('ArrowDown');
+        v = await look();
+        check('REV2 an arrow on a map button leaves the zone alone', v.dirty === 0 && v.desk.y_min === -19, v);
+        await page.locator('fp400-zone-card svg.map').focus();
+        await page.keyboard.press('Alt+ArrowLeft'); await page.keyboard.press('Control+Backspace');
+        v = await look();
+        check('REV3 Alt and Ctrl keys are the browser\'s, even on the map', v.dirty === 0 && v.desk && v.desk.x_min === -115, v);
+        noErrors('REV4', page); await page.close();
+        // A position update during a press must not swallow the click (native zones redraw the panel on every update).
+        page = await open('?native&mqtt&latency=200');
+        if (!(await page.evaluate(() => document.querySelector('fp400-zone-card').native))) { await btn(page, 'zone-mode').click(); await page.waitForTimeout(300); }
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'), t = c.targets().find(t => t.id === 1); c.target = 1; c.targetAt = {x: t.x, y: t.y}; c.selected = null; c.panel = 'zones'; c.render(); });
+        await page.waitForTimeout(100);
+        const box = await btn(page, 'forget-target').boundingBox();
+        await page.mouse.move(box.x + 20, box.y + box.height / 2); await page.mouse.down();
+        await page.evaluate(() => { window.__sim.targets = window.__sim.targets.map(t => t.id === 1 ? {...t, moving: false} : t); window.__sim.sendTargets(); const c = document.querySelector('fp400-zone-card'); c.hass = {...c.hass}; });
+        await page.waitForTimeout(60); await page.mouse.up(); await page.waitForTimeout(400);
+        const forgets = await page.evaluate(() => window.__sim.calls.filter(c => c.entity_id.endsWith('remove_target')).length);
+        check('REV5 a press on Forget this target counts even when a position update lands during it', forgets === 1, forgets);
+        noErrors('REV6', page); await page.close();
+        // A long name on a narrow zone: its tag reaches over the next zone, and a drag there moves the next zone.
+        page = await open('?tick=600000');
+        await page.evaluate(() => {
+            const c = document.querySelector('fp400-zone-card');
+            c.mark(1, {name: 'Reading corner', x_min: -200, x_max: -150, y_min: 200, y_max: 500, absence_timeout: 3});
+            c.mark(2, {name: 'Sofa', x_min: -150, x_max: 200, y_min: 300, y_max: 700, absence_timeout: 3});
+            c.selected = null; c.render();
+        });
+        const p = await screen(page, -150, 500);
+        await page.mouse.move(p.x + 40, p.y + 14); await page.mouse.down(); await page.mouse.move(p.x + 40, p.y + 114, {steps: 8}); await page.mouse.up();
+        v = await look();
+        check('REV7 a drag under a wide name tag moves the zone under it, not the tag\'s zone', v.selected === 2 && v.desk.y_min === 200 && v.bed.y_min < 300, v);
+        noErrors('REV8', page); await page.close();
+        // On a phone, a second finger soon after the first pinches, even if the first one slid a little on the selected zone.
+        page = await open('?phone=1&tick=600000', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.selected = 2; c.render(); });
+        const f = await fingers(page), a = await screen(page, 80, 260), b = await screen(page, -250, 500);
+        const before = await page.evaluate(() => ({...document.querySelector('fp400-zone-card').view}));
+        await f.send('touchStart', [[a.x, a.y, 0]]);
+        for (let i = 1; i <= 6; i++) await f.send('touchMove', [[a.x + i * 5, a.y + i * 5, 0]]);
+        await f.send('touchStart', [[a.x + 30, a.y + 30, 0], [b.x, b.y, 1]]);
+        for (let i = 1; i <= 10; i++) await f.send('touchMove', [[a.x + 30 + i * 4, a.y + 30 + i * 4, 0], [b.x - i * 4, b.y - i * 4, 1]]);
+        await f.send('touchEnd', []); await page.waitForTimeout(200);
+        v = await look();
+        const after = await page.evaluate(() => ({...document.querySelector('fp400-zone-card').view}));
+        check('REV9 the slide is undone and the two fingers zoom', v.bed.x_min === -10 && v.bed.y_min === 210 && v.dirty === 0 && after.width < before.width, {v, before, after});
+        noErrors('REV10', page); await page.close();
+        // Back from offline within the first 15 s: the offline line goes at once.
+        page = await browser.newPage({viewport: {width: 1440, height: 900}});
+        page.errors = []; page.on('pageerror', e => page.errors.push(String(e)));
+        await page.goto(BASE + '?admin&offline&tick=600000');
+        await page.waitForFunction(() => document.querySelector('fp400-zone-card')?.mounted);
+        await waitMessage(page, /offline/);
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); for (const [id, s] of Object.entries(c.hass.states)) if (id.startsWith('text.') && id.includes('_zone_')) c.hass.states[id] = {...s, state: 'unknown'}; c.hass = {...c.hass}; });
+        await page.waitForTimeout(1500);
+        const back = await page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot; return {message: r.querySelector('#message').textContent, list: r.querySelector('#zone-list').textContent}; });
+        check('REV11 when Zigbee2MQTT answers again, the offline line goes at once', !/offline/.test(back.message) && !/offline/.test(back.list), back);
+        await page.close();
+        // The Bed zone's explanation is not part of its switch.
+        page = await open('?native&admin');
+        if (!(await page.evaluate(() => document.querySelector('fp400-zone-card').native))) { await btn(page, 'zone-mode').click(); await page.waitForTimeout(300); }
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        const bed = page.locator('fp400-zone-card #inspector [data-field="bed"]'), was = await bed.isChecked();
+        await page.locator('fp400-zone-card #inspector .toggle-row .small-note').click();
+        check('REV12 a tap on the Bed zone explanation does not flip Bed zone', await bed.isChecked() === was && await page.evaluate(() => document.querySelector('fp400-zone-card').dirty.size) === 0);
+        noErrors('REV13', page); await page.close();
+    },
     async TOUCH() { // F5/L1: on a phone one finger scrolls the page past the map, a tap picks, the selected zone drags, two fingers zoom
         const page = await open('?phone=1&latency=50', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
         const f = await fingers(page);

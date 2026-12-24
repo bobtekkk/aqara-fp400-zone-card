@@ -77,16 +77,18 @@ test('F10: a move or resize starts only once the pointer has gone more than 4 px
     }
 });
 
-test('F22: Delete and Backspace press the Delete zone button, only while it can be pressed and not while typing',()=>{
+test('F22: Delete and Backspace press the Delete zone button, only on the map or the selected zone\'s row, while it can be pressed',()=>{
     const c=editor(),pressed=[];let button={disabled:false,getClientRects:()=>[{}]};
     c.shadowRoot={querySelector:s=>s==='#inspector [data-action="delete"]'?button:null,activeElement:null};
     c.action=(action,el)=>pressed.push([action,el]);
-    const key=(k,target=c.svg,outside=false)=>{let prevented=false;c.keyDown({key:k,target,preventDefault(){prevented=true;}},outside);return prevented;};
+    const key=(k,target=c.svg,extra={})=>{let prevented=false;c.keyDown({key:k,target,preventDefault(){prevented=true;},...extra});return prevented;};
+    const row=zone=>({closest:s=>s==='.zone-row'?{dataset:{zone:String(zone)}}:null});
     assert.equal(key('Delete'),true);assert.deepEqual(pressed,[['delete',button]]);
-    key('Backspace',{closest:s=>s==='#inspector'?{}:null});assert.equal(pressed.length,2,'on a card control too');
+    key('Backspace',row(1));assert.equal(pressed.length,2,'on the selected zone\'s own row too');
+    key('Delete',row(2));assert.equal(pressed.length,2,'not on another zone\'s row: that would remove the selected zone, not the one in focus');
+    key('Backspace',{closest:s=>s==='#inspector'?{}:null});assert.equal(pressed.length,2,'not on the card\'s other controls');
     key('Backspace',{closest:s=>s.startsWith('input')?{}:null});assert.equal(pressed.length,2,'not while typing in a field');
-    key('Delete',{closest:s=>s==='#settings'?{}:null});assert.equal(pressed.length,2,'not in Settings');
-    key('Delete',{},true);assert.equal(pressed.length,2,'not from the rest of the page');
+    key('Backspace',c.svg,{ctrlKey:true});key('Delete',c.svg,{altKey:true});key('Delete',c.svg,{metaKey:true});assert.equal(pressed.length,2,'not with Ctrl, Alt or Meta held');
     c.drag={kind:'move'};key('Delete');assert.equal(pressed.length,2,'not during a drag');c.drag=null;
     button={disabled:true,getClientRects:()=>[{}]};key('Delete');assert.equal(pressed.length,2,'not while the button is off');
     button={disabled:false,getClientRects:()=>[]};key('Delete');assert.equal(pressed.length,2,'not while the button is hidden');
@@ -94,10 +96,21 @@ test('F22: Delete and Backspace press the Delete zone button, only while it can 
     c.saving=true;button={disabled:false,getClientRects:()=>[{}]};key('Delete');assert.equal(pressed.length,2,'not during a save');
 });
 
-test('F3: from the page, when the card was used last, the arrows move the selected zone and Esc closes a dot panel',()=>{
+test('F3: from the page, when the card was used last, Esc closes a dot panel; the arrows stay the page\'s',()=>{
     const c=editor();c.snap=50;c.target=4;
     const key=k=>{let prevented=false;c.keyDown({key:k,target:{},preventDefault(){prevented=true;}},true);return prevented;};
-    assert.equal(key('ArrowRight'),true);assert.equal(c.drafts[1].x_min,-65);
+    assert.equal(key('ArrowRight'),false);assert.equal(c.drafts[1].x_min,-115,'the selected zone stays put');
     key('Escape');assert.equal(c.target,null);
-    c.selected=null;assert.equal(key('ArrowRight'),false,'with nothing selected the first arrow picks a zone only on the map');assert.equal(c.selected,null);
 });
+
+test('arrows move the selected zone from the map or its own row only, never with Ctrl, Alt or Meta, nor while the map is being turned',()=>{
+    const c=editor();c.snap=50;
+    const key=(k,target,extra={})=>{let prevented=false;c.keyDown({key:k,target,preventDefault(){prevented=true;},...extra});return prevented;};
+    const row=zone=>({closest:s=>s==='.zone-row'?{dataset:{zone:String(zone)}}:null});
+    assert.equal(key('ArrowRight',c.svg),true);assert.equal(c.drafts[1].x_min,-65);
+    assert.equal(key('ArrowRight',row(1)),true);assert.equal(c.drafts[1].x_min,-15,'from its row');
+    assert.equal(key('ArrowRight',{closest:()=>null}),false,'not from a map button or the save bar');
+    assert.equal(key('ArrowLeft',c.svg,{altKey:true}),false,'Alt+Left is the browser\'s Back');assert.equal(c.drafts[1].x_min,-15);
+    c.busy={'number.fp_map_rotation':true};assert.equal(key('ArrowRight',c.svg),false,'not while a turn of the map waits for the sensor');assert.equal(c.drafts[1].x_min,-15);
+});
+
