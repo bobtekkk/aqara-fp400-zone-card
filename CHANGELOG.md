@@ -7,6 +7,33 @@ To update, get the new card through HACS and copy the new `z2m/aqara-fp400.mjs` 
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
+Only the card changed. The converter is the one from 0.8.0 with a new version number, so you can skip copying it.
+
+### Changed
+
+- **A new look.** The map now fills the card, with its tools floating on it: zone type, **Draw zone** and **Areas** at the top left, zoom, **Fit** and a map key (**?**) at the bottom right. The side panel lists your zones and shows a zone's details only when you pick it. The save bar only appears when something is unsaved, and says how many changes are waiting.
+- **The card follows your Home Assistant theme.** Background, text, lines and the accent colour come from your theme, so the card fits in with light and dark themes. Without a theme it keeps its dark teal look.
+- **Easier to read.** Bigger text, real icons, zone names on coloured tags that show how many people are inside, and labels and handles that keep their size at any zoom. Ignore spots are a soft hatch instead of bright red lines.
+- **Fit and the first view frame the room**, not every ignore spot around it. Press **Fit** again to see all areas.
+- **Areas:** the button that closed the tool is now **Done**, and it keeps your painted cells until you **Save** or **Discard**, like every other way out of the tool, including Esc. Before, Cancel areas and Esc threw them away.
+- **Sensor zones:** **Paint** and **Erase** stay on for more strokes, like in Areas.
+
+### Fixed
+
+- **Phones and tablets:** one finger scrolls the page past the map instead of moving a zone. Tap a zone to select it, then drag it. Two fingers pinch to zoom and pan.
+- **The keyboard keeps working.** After a click in the zone list, the zone details, the areas panel or Settings, Tab, Esc and the arrow keys work again. **Delete** removes the selected zone (until you save).
+- **A click with a small wobble no longer moves a zone.**
+- **Zoom and Fit work while a save is running**, and the zoom buttons turn off at their limits.
+- **After a failed area save you stay in Areas**, so you can still undo or retry.
+- **"Saved" is no longer shown in green while other edits are still unsaved.**
+- **Mounted on, Wall position, Swap left and right and Turn the map wait while edits are unsaved**, because they move the whole map.
+- **Learn the empty room:** a double-click no longer skips the safety question, the button says **Learning…** while it runs, and a result code other than 0 shows as a problem. **Read settings from the sensor** asks once per click.
+- **The Live badge explains itself on touch screens:** tap it to see why positions are paused or missing.
+- **New zones are named in your language** ("Zona 3" in Italian).
+- **When Zigbee2MQTT is down, the card says so at once**, instead of loading for 15 seconds and then showing "0 / 8".
+
 ## [0.8.0] - 2026-12-22
 
 Both the card and the converter changed, so update both.
@@ -231,7 +258,9 @@ Thanks to [@Mattieug](https://github.com/Mattieug) for #10 to #15.
 - Interference blocks, written to the sensor's own interference area.
 - Zigbee2MQTT converter (`z2m/aqara-fp400.mjs`): software zones, interference blocks, position tracking and the sensor's settings.
 
-[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.4...v0.8.0
 [0.7.4]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.1...v0.7.2

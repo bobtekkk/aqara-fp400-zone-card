@@ -144,22 +144,24 @@ payload, including values that Home Assistant has not discovered as entities.
 
 ## Using it
 
-- **Draw zone**: drag on the map, name it in the sidebar, press **Save zones**.
+- **Draw zone**: drag on the map, name it in the side panel, press **Save zones** in the bar that appears under the zone list.
 - **Areas**: pick a type, then drag on the map. **Paint** adds 0.5 m cells, **Erase** removes them. Click a dashed shape to undo it, press **Save areas** to send everything to the sensor. **Done** (or Esc) closes the area tool and keeps your edits for **Save** or **Discard**. **Clear all** also waits for Save and can be undone.
   - **Ignore spot** (red): the sensor ignores movement there. Use it for a fan, a curtain or a TV.
   - **Doorway** (yellow): where people walk in and out; the sensor picks them up and lets them go faster.
   - **Outside room** (grey): behind a wall, a window or in the next room; the sensor stops watching those cells.
-- **Dots**: a filled dot is moving, a ring is still. An amber dot with a word, like "2 · pet", is something the sensor thinks is not a person: a pet, a robot vacuum, a fan, a curtain, a plant or an air purifier. To leave those out of your zones, turn on **Zones count only people** in ⚙ Settings; the card then shows them faded.
+- **Dots**: a filled dot is moving, a ring is still. An amber dot with a word, like "2 · pet", is something the sensor thinks is not a person: a pet, a robot vacuum, a fan, a curtain, a plant or an air purifier. To leave those out of your zones, turn on **Zones count only people** in Settings; the card then shows them faded.
 - **A dot you don't trust**: click it. **Forget this target** makes the sensor drop it (a real person comes back within seconds). **Ignore this spot** adds a 1 × 1 m ignore spot around it, for you to save.
-- **⚙ Settings** (top right) changes the sensor's settings. They apply right away. While zone or area edits are unsaved, **Mounted on**, **Wall position**, **Swap left and right** and **Turn the map** wait until you save or discard them, because they move the whole map.
-- **Sensor in a corner?** In ⚙ Settings, set **Turn the map** (try 45 or -45) until the room looks square. Zones you draw after that follow the room's walls; zones drawn before stay exactly where they were.
-- **Sensor on the ceiling?** In ⚙ Settings, set **Mounted on** to Ceiling. The map then reaches 6 m all around the sensor, so zones can go behind it too, for example to leave out a hallway. The sensor's own areas (ignore spots, doorways, outside room) then reach 5 m in front of and behind it, and 4 m to each side.
-- Drag empty space to pan, use the mouse wheel to zoom, drag a zone to move it and its corners to resize it. Arrow keys nudge the selected zone.
+- **Settings** (the sliders button at the top right) changes the sensor's settings. They apply right away. While zone or area edits are unsaved, **Mounted on**, **Wall position**, **Swap left and right** and **Turn the map** wait until you save or discard them, because they move the whole map.
+- **Sensor in a corner?** In Settings, set **Turn the map** (try 45 or -45) until the room looks square. Zones you draw after that follow the room's walls; zones drawn before stay exactly where they were.
+- **Sensor on the ceiling?** In Settings, set **Mounted on** to Ceiling. The map then reaches 6 m all around the sensor, so zones can go behind it too, for example to leave out a hallway. The sensor's own areas (ignore spots, doorways, outside room) then reach 5 m in front of and behind it, and 4 m to each side.
+- Drag empty space to pan, use the mouse wheel to zoom, drag a zone to move it and its corners to resize it. Arrow keys nudge the selected zone, and Delete removes it (until you save).
+- On a phone or tablet, one finger scrolls the page. Tap a zone to select it, then drag it or its corners. Pinch with two fingers to zoom and pan.
+- The buttons at the bottom right of the map zoom and **Fit** the room; press Fit again to see every area. **?** shows what the colours mean.
 - **Discard** throws away everything you have not saved.
 
 ### Native sensor zones
 
-Native zones are optional: enable **native_zones** in the FP400's Zigbee2MQTT device options first, then click **Software zones** at the top of the card to switch to **Native zones**, the detection zones computed by the FP400 itself. The option is off by default, so software-only installations do not get the 40 native editor entities. Save or discard current edits before switching; switching does not copy or replace your zones.
+Native zones are optional: enable **native_zones** in the FP400's Zigbee2MQTT device options first, then click **Software zones** at the top left of the map (on a phone, behind the ⋯ button) to switch to **Native zones**, the detection zones computed by the FP400 itself. The option is off by default, so software-only installations do not get the 40 native editor entities. Save or discard current edits before switching; switching does not copy or replace your zones.
 
 The card opens on the zones you used last in that browser. The first time, it opens on software zones, or on native zones if those are the only ones you use.
 
@@ -224,9 +226,9 @@ The names the card gives your zone entities, like "Desk occupancy", stay in Engl
 ## If something looks wrong
 
 - **The zone list is empty or says it is waiting.** Your zones are stored in Zigbee2MQTT, not in the card. The card says why it can't show them: Zigbee2MQTT or the sensor is offline, the zones haven't arrived yet after a restart, or it can't find the sensor (for example after renaming it). They come back by themselves once the cause is gone.
-- **Zones flip to "unknown".** Use converter 0.4.0 or newer. The sensor sends positions while people move; when they pause, zones follow the sensor's own presence: nobody in the room empties every zone, and while someone is there, zones keep their last state. The card's badge then says **Positions paused**. Zones are only "unknown" when the sensor has sent neither, for example right after a restart or while it is offline. If the badge says **Positions unavailable** for long, set **Mounted on** and **Wall position** in ⚙ Settings.
+- **Zones flip to "unknown".** Use converter 0.4.0 or newer. The sensor sends positions while people move; when they pause, zones follow the sensor's own presence: nobody in the room empties every zone, and while someone is there, zones keep their last state. The card's badge then says **Positions paused**. Zones are only "unknown" when the sensor has sent neither, for example right after a restart or while it is offline. If the badge says **Positions unavailable** for long, set **Mounted on** and **Wall position** in Settings.
 - **A dot nobody is standing on.** Click it and choose **Forget this target**; if it keeps coming back, **Ignore this spot**.
-- **A zone stays occupied with nobody there.** In ⚙ Settings, set **Forget still dots after** to a number of minutes (`number.<fp400>_forget_still_targets`). A dot that hasn't moved at all for that long is forgotten; a real person is picked up again. People asleep can lie that still for over an hour, so in a bedroom use a long time or leave it at 0 (off).
+- **A zone stays occupied with nobody there.** In Settings, set **Forget still dots after** to a number of minutes (`number.<fp400>_forget_still_targets`). A dot that hasn't moved at all for that long is forgotten; a real person is picked up again. People asleep can lie that still for over an hour, so in a bedroom use a long time or leave it at 0 (off).
 
 ## Changelog
 
