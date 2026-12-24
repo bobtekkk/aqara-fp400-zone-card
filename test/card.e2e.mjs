@@ -124,6 +124,39 @@ async function nativeMode(page){
     await btn(page,'zone-mode').click();
     await page.evaluate(()=>{const c=document.querySelector('fp400-zone-card');c.view={x:-400,y:-50,width:800,height:900};c.render();});
 }
+// Real touch input through Chrome's DevTools protocol. A point is [x, y] on screen, or [x, y, finger]; the fingers are
+// numbered in order. A touchEnd that lists fingers lifts just those; an empty one lifts them all.
+async function fingers(page) {
+    const cdp = await page.context().newCDPSession(page);
+    const send = (type, points) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: points.map((point, i) => ({x: point[0], y: point[1], id: point[2] ?? i}))});
+    const between = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    return {
+        send,
+        async tap(a) { await send('touchStart', [a]); await page.waitForTimeout(60); await send('touchEnd', []); await page.waitForTimeout(100); },
+        // One finger from a to b, then lifted.
+        async swipe(a, b, steps = 10) {
+            await send('touchStart', [a]);
+            for (let i = 1; i <= steps; i++) await send('touchMove', [between(a, b, i / steps)]);
+            await send('touchEnd', []); await page.waitForTimeout(150);
+        },
+        // Two fingers down (the second a moment after the first), moved from a1, a2 to b1, b2, then both lifted.
+        async two(a1, a2, b1, b2, steps = 10) {
+            await send('touchStart', [a1]); await send('touchStart', [a1, a2]);
+            for (let i = 1; i <= steps; i++) await send('touchMove', [between(a1, b1, i / steps), between(a2, b2, i / steps)]);
+            await send('touchEnd', []); await page.waitForTimeout(150);
+        },
+    };
+}
+// The page scrolled back to the top once a fling has run out.
+async function scrollTop(page) {
+    await page.waitForTimeout(400); await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(100); await page.evaluate(() => window.scrollTo(0, 0));
+}
+const focused = page => page.evaluate(() => {
+    const a = document.querySelector('fp400-zone-card').shadowRoot.activeElement;
+    if (!a) return document.activeElement === document.body ? 'body' : document.activeElement?.localName ?? null;
+    return a.localName + ['action', 'type', 'zone', 'field', 'setting'].map(k => a.getAttribute(`data-${k}`) === null ? '' : `[${k}=${a.getAttribute(`data-${k}`)}]`).join('');
+});
 const scenarios = {
     async EDIT1() { // audit card-logic-8: Esc in a Settings field only leaves that field; unsaved area edits stay
         const page = await open();
@@ -147,22 +180,23 @@ const scenarios = {
     },
     async EDIT2() { // audit card-logic-9: a language change during a drag waits for the drag to end, so touch keeps working
         const page = await open('?lang=en&latency=50', {hasTouch: true});
-        const cdp = await page.context().newCDPSession(page);
-        const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
-        const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {drag: c.drag?.kind ?? null, title: c.shadowRoot.querySelector('h1').textContent, y: c.view.y}; });
-        const a = await screen(page, 300, 600); // empty grid, so a finger pans
-        await touch('touchStart', a.x, a.y); await touch('touchMove', a.x, a.y + 10);
+        const f = await fingers(page), cdp = f.send;
+        const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {drag: c.drag?.kind ?? null, title: c.shadowRoot.querySelector('h1').textContent, y: c.view.y, bed: c.drafts[2].y_min}; });
+        // One finger works the map only on the selected zone (F5), so the finger taps Bed first and then drags it.
+        const a = await screen(page, 85, 265);
+        await f.tap([a.x, a.y]);
+        await cdp('touchStart', [[a.x, a.y]]); await cdp('touchMove', [[a.x, a.y + 10]]);
         await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c._hass.locale.language = 'it'; c.hass = {...c._hass}; });
         let v = await look();
-        check('EDIT2.1 the card waits for the drag to end before it redraws in the new language', v.drag === 'pan' && v.title === 'Room zones', v);
-        await touch('touchMove', 1400, 300); await touch('touchEnd'); // the finger lifts over the sidebar
+        check('EDIT2.1 the card waits for the drag to end before it redraws in the new language', v.drag === 'move' && v.title === 'Room zones', v);
+        await cdp('touchMove', [[1400, 300]]); await cdp('touchEnd', []); // the finger lifts over the sidebar
         v = await look();
         check('EDIT2.2 lifting the finger outside the map ends the drag, and then the card is in Italian', v.drag === null && v.title === 'Zone della stanza', v);
         await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -400, y: -50, width: 800, height: 900}; c.render(); });
-        const before = -50;
-        await touch('touchStart', a.x, a.y); await touch('touchMove', a.x, a.y + 60); await touch('touchEnd');
+        const before = -50, b = await screen(page, 300, 600); // empty grid
+        await f.two([b.x - 40, b.y], [b.x + 40, b.y], [b.x - 40, b.y + 60], [b.x + 40, b.y + 60]);
         v = await look();
-        check('EDIT2.3 a new one-finger pan still moves the map', v.drag === null && v.y !== before, {before, v});
+        check('EDIT2.3 a new two-finger pan still moves the map', v.drag === null && v.y !== before, {before, v});
         noErrors('EDIT2.4', page); await page.close();
     },
     async EDIT3() { // audit card-security-3: a malformed live message is dropped; the card keeps drawing and stays responsive
@@ -1277,6 +1311,277 @@ const scenarios = {
         const pill = await page.locator('fp400-zone-card #live').textContent();
         check('L12.7 live positions are back too', pill.trim() === 'Live · 2 targets', pill);
         noErrors('L12.8', page); await page.close();
+    },
+    async TOUCH() { // F5/L1: on a phone one finger scrolls the page past the map, a tap picks, the selected zone drags, two fingers zoom
+        const page = await open('?phone=1&latency=50', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+        const f = await fingers(page);
+        const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {scroll: Math.round(scrollY), selected: c.selected, target: c.target, dirty: c.dirty.size, mode: c.mode, desk: c.drafts[1], bed: c.drafts[2], new: c.drafts[3], view: {...c.view}, drag: c.drag?.kind ?? null, pinch: Boolean(c.pinch)}; });
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        const start = await look();
+        let p = await screen(page, -15, 60); // Desk
+        await f.swipe([p.x, p.y], [p.x, p.y - 150]);
+        let v = await look();
+        check('TOUCH1 one finger on a zone scrolls the page and leaves the zone alone', v.scroll > 0 && v.dirty === 0 && v.selected === null && same(v.desk, start.desk) && same(v.view, start.view), v);
+        await scrollTop(page);
+        p = await screen(page, 300, 600); // empty grid
+        await f.swipe([p.x, p.y], [p.x, p.y - 150]);
+        v = await look();
+        check('TOUCH2 one finger on the empty map scrolls the page instead of panning the map', v.scroll > 0 && same(v.view, start.view), v);
+        await scrollTop(page);
+        p = await screen(page, 85, 265); // Bed
+        await f.tap([p.x, p.y]);
+        v = await look();
+        check('TOUCH3 a tap on a zone selects it and changes nothing', v.selected === 2 && v.dirty === 0 && v.scroll === 0 && same(v.bed, start.bed), v);
+        const tips = await page.evaluate(() => { const r = document.querySelector('fp400-zone-card').shadowRoot, t = r.querySelector('.legend .touch-tip'), k = r.querySelector('.legend .shortcut'); return {tip: getComputedStyle(t).display === 'none' ? null : t.textContent, keys: getComputedStyle(k).display}; });
+        check('TOUCH4 the map key says pinch to zoom on a touch screen, in place of the keyboard tips', tips.tip === 'Drag the selected zone to move it, or pinch to zoom' && tips.keys === 'none', tips);
+        p = await screen(page, 85, 265);
+        await f.swipe([p.x, p.y], [p.x, p.y - 60]);
+        v = await look();
+        check('TOUCH5 one finger drags the selected zone, and the page stays put', v.scroll === 0 && v.dirty === 1 && v.bed.y_min > start.bed.y_min && v.bed.x_min === start.bed.x_min && v.bed.y_max - v.bed.y_min === start.bed.y_max - start.bed.y_min, v);
+        const moved = v.bed;
+        p = await screen(page, moved.x_max, moved.y_max); // its top right corner
+        await f.swipe([p.x, p.y], [p.x + 40, p.y - 40]);
+        v = await look();
+        check('TOUCH6 one finger on a corner resizes the selected zone', v.scroll === 0 && v.bed.x_max > moved.x_max && v.bed.y_max > moved.y_max && v.bed.x_min === moved.x_min && v.bed.y_min === moved.y_min, v);
+        const resized = v.bed, before = v.view;
+        p = await screen(page, 0, 300);
+        await f.two([p.x - 30, p.y], [p.x + 30, p.y], [p.x - 90, p.y], [p.x + 90, p.y]);
+        v = await look();
+        check('TOUCH7 two fingers spread apart zoom in around the spot between them', v.scroll === 0 && v.view.width < before.width / 2 && v.view.x < 0 && v.view.x + v.view.width > 0 && v.view.y < 300 && v.view.y + v.view.height > 300 && !v.pinch && v.drag === null, {before, v});
+        check('TOUCH8 pinching changes no zone and no selection', same(v.bed, resized) && same(v.desk, start.desk) && v.selected === 2 && v.dirty === 1, v);
+        const zoomed = v.view;
+        p = await screen(page, zoomed.x + zoomed.width / 2, zoomed.y + zoomed.height / 2);
+        await f.two([p.x - 40, p.y], [p.x + 40, p.y], [p.x - 40, p.y + 50], [p.x + 40, p.y + 50]);
+        v = await look();
+        check('TOUCH9 two fingers moved together pan the map', v.scroll === 0 && Math.abs(v.view.width - zoomed.width) < 1 && v.view.y > zoomed.y && same(v.bed, resized), {zoomed, v});
+        // A pinch, then one finger lifts and the other goes on: neither the page nor the map moves, until a new touch.
+        await f.send('touchStart', [[p.x - 40, p.y]]); await f.send('touchStart', [[p.x - 40, p.y], [p.x + 40, p.y]]);
+        await f.send('touchMove', [[p.x - 60, p.y], [p.x + 60, p.y]]); await page.waitForTimeout(150);
+        const spread = (await look()).view;
+        await f.send('touchEnd', [[p.x + 60, p.y, 1]]); // the second finger lifts
+        for (let i = 1; i <= 8; i++) await f.send('touchMove', [[p.x - 60, p.y - 20 * i]]);
+        await f.send('touchEnd', []); await page.waitForTimeout(300);
+        v = await look();
+        check('TOUCH10 the finger left after a pinch moves neither the page nor the map', v.scroll === 0 && same(v.view, spread) && spread.width < zoomed.width && same(v.bed, resized), {spread, v});
+        await page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); c.view = {x: -400, y: -50, width: 800, height: 900}; c.render(); });
+        p = await screen(page, 300, 600); // empty grid
+        await f.swipe([p.x, p.y], [p.x, p.y - 150]);
+        check('TOUCH11 and the next one-finger swipe scrolls the page again', (await look()).scroll > 0, await look());
+        await scrollTop(page);
+        await btn(page, 'draw').tap();
+        const a = await screen(page, -350, 600), b = await screen(page, -250, 700);
+        await f.swipe([a.x, a.y], [b.x, b.y]);
+        v = await look();
+        check('TOUCH12 in Draw one finger draws a new zone, and the page stays put', v.scroll === 0 && v.mode === 'select' && v.new && v.new.x_min === -350 && v.new.y_max === 700 && v.dirty === 2, v);
+        await btn(page, 'areas').tap();
+        const c = await screen(page, -300, 250), d = await screen(page, -150, 400);
+        await f.swipe([c.x, c.y], [d.x, d.y]);
+        let s = await st(page);
+        check('TOUCH13 in Areas one finger paints an area, and the page stays put', s.mode === 'areas' && s.dashed === 1 && (await look()).scroll === 0, s);
+        await btn(page, 'areas').tap();
+        check('TOUCH14 nothing was sent', (await calls(page)).length === 0 && (await sim(page)).calls.length === 0, await calls(page));
+        noErrors('TOUCH15', page); await page.close();
+        // A touch tablet is wide enough for the hint over the map: it says pinch, not wheel.
+        const tablet = await open('?latency=50', {viewport: {width: 1024, height: 768}, hasTouch: true});
+        const t = await fingers(tablet), hint = () => tablet.evaluate(() => { const h = document.querySelector('fp400-zone-card').shadowRoot.querySelector('#map-hint'); return {show: h.classList.contains('show'), text: h.textContent.trim()}; });
+        p = await screen(tablet, 85, 265); await t.tap([p.x, p.y]);
+        let h = await hint();
+        check('TOUCH16 on a touch tablet the hint for a selected zone says pinch to zoom', h.show && h.text === 'Drag the selected zone to move it, or pinch to zoom', h);
+        noErrors('TOUCH17', tablet); await tablet.close();
+        // With a mouse it stays as it was.
+        const desk = await open('?latency=50');
+        await clickAt(desk, 85, 265);
+        h = await desk.evaluate(() => { const h = document.querySelector('fp400-zone-card').shadowRoot.querySelector('#map-hint'); return {show: h.classList.contains('show'), text: h.textContent.trim()}; });
+        check('TOUCH18 with a mouse the hint still says wheel to zoom', h.show && h.text === 'Drag zone to move · corners to resize · wheel to zoom', h);
+        // A pen works the map as a mouse does: dragging the empty map pans it.
+        const cdp = await desk.context().newCDPSession(desk), pen = (type, x, y, buttons) => cdp.send('Input.dispatchMouseEvent', {type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1, pointerType: 'pen'});
+        const view0 = await desk.evaluate(() => ({...document.querySelector('fp400-zone-card').view}));
+        p = await screen(desk, 300, 600);
+        await pen('mouseMoved', p.x - 4, p.y, 0); await pen('mousePressed', p.x, p.y, 1);
+        for (let i = 1; i <= 10; i++) await pen('mouseMoved', p.x, p.y + 6 * i, 1);
+        await pen('mouseReleased', p.x, p.y + 60, 0);
+        const view1 = await desk.evaluate(() => ({...document.querySelector('fp400-zone-card').view}));
+        check('TOUCH19 a pen drag on the empty map pans it, as a mouse does', view1.y > view0.y && view1.width === view0.width, {view0, view1});
+        noErrors('TOUCH20', desk); await desk.close();
+    },
+    async WOBBLE() { // F10: a click that wobbles a few pixels selects a zone and changes nothing; a real drag still moves it
+        const page = await open('?latency=50');
+        const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {selected: c.selected, dirty: c.dirty.size, desk: c.drafts[1], bed: c.drafts[2], message: c.shadowRoot.querySelector('#message').textContent.trim()}; });
+        const wobble = async (x, y, path) => {
+            const p = await screen(page, x, y);
+            await page.mouse.move(p.x, p.y); await page.mouse.down();
+            for (const [dx, dy] of path) await page.mouse.move(p.x + dx, p.y + dy);
+            await page.mouse.up();
+        };
+        const start = await look();
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click(); // the snap choice shows once a zone is selected
+        await page.locator('fp400-zone-card #snap').selectOption('0'); // Free draw
+        await wobble(85, 265, [[1, 1], [2, 0], [1, -1]]); // a 2 px wobble on Bed
+        let v = await look();
+        check('WOBBLE1 Free draw: a click on Bed that wobbles 2 px selects it and moves nothing', v.selected === 2 && v.dirty === 0 && JSON.stringify(v.bed) === JSON.stringify(start.bed) && !/unsaved/.test(v.message), v);
+        await page.locator('fp400-zone-card #snap').selectOption('10'); // 0.1 m grid
+        await wobble(-15, 60, [[2, 1], [3, 1], [1, 0]]); // a 4 px wobble on Desk
+        v = await look();
+        check('WOBBLE2 0.1 m grid: a click on Desk that wobbles 4 px selects it and moves nothing', v.selected === 1 && v.dirty === 0 && JSON.stringify(v.desk) === JSON.stringify(start.desk), v);
+        await wobble(-115, 131, [[-2, -1], [-1, -2]]); // its top left corner, 3 px
+        v = await look();
+        check('WOBBLE3 a wobble on a corner handle does not resize either', v.dirty === 0 && JSON.stringify(v.desk) === JSON.stringify(start.desk), v);
+        await wobble(-15, 60, [[3, 0], [6, 0], [40, 0]]); // a real drag to the right
+        v = await look();
+        const px = await page.evaluate(() => 1 / document.querySelector('fp400-zone-card').svg.getScreenCTM().a); // cm per screen pixel
+        check('WOBBLE4 a drag past 4 px still moves the zone the whole way', v.dirty === 1 && Math.abs(v.desk.x_min - start.desk.x_min - 40 * px) <= 10 && v.desk.y_min === start.desk.y_min, {v, px});
+        await btn(page, 'discard').click();
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click(); await page.locator('fp400-zone-card #snap').selectOption('0');
+        await drag(page, [-15, 60], [85, 60], {back: true}); // out 1 m, then back to 2 px right and 1 px down of the start
+        v = await look();
+        check('WOBBLE5 once a drag has passed 4 px, it follows the pointer all the way back', v.dirty === 1 && Math.abs(v.desk.x_min - start.desk.x_min - 2 * px) < 0.5 && Math.abs(v.desk.y_min - start.desk.y_min + px) < 0.5, {v, px});
+        noErrors('WOBBLE6', page); await page.close();
+    },
+    async DEL() { // F22: Delete or Backspace removes the selected zone like the Delete zone button; Save still applies it
+        const byKey = await open('?latency=50'), byButton = await open('?latency=50');
+        const look = page => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {selected: c.selected, dirty: [...c.dirty], desk: c.drafts[1], bed: c.drafts[2], message: c.shadowRoot.querySelector('#message').textContent.trim()}; });
+        await clickAt(byKey, 85, 265); // Bed; the map has the focus
+        await byKey.keyboard.press('Delete');
+        let v = await look(byKey);
+        check('DEL1 Delete on the map removes the selected zone, waiting for Save', v.bed === null && v.dirty.join() === '2' && v.message === 'Zone marked for removal. Save to apply, or Discard to undo.' && (await calls(byKey)).length === 0, v);
+        await byKey.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        await byKey.locator('fp400-zone-card input[data-field="name"]').click();
+        await byKey.keyboard.press('End'); await byKey.keyboard.press('Backspace');
+        v = await look(byKey);
+        check('DEL2 Backspace in the name field only edits the text', v.desk !== null && v.selected === 1 && await byKey.locator('fp400-zone-card input[data-field="name"]').inputValue() === 'Des', v);
+        await byKey.keyboard.press('Escape'); await byKey.locator('fp400-zone-card input[data-field="name"]').fill('Desk');
+        await byKey.locator('fp400-zone-card .zone-row[data-zone="1"]').click(); // the zone row has the focus
+        await byKey.keyboard.press('Backspace');
+        v = await look(byKey);
+        check('DEL3 Backspace on the card removes the selected zone too', v.desk === null && v.dirty.sort().join() === '1,2', v);
+        await btn(byKey, 'save').click(); await waitIdle(byKey);
+        await clickAt(byButton, 85, 265); await btn(byButton, 'delete').click();
+        await byButton.locator('fp400-zone-card .zone-row[data-zone="1"]').click(); await btn(byButton, 'delete').click();
+        await btn(byButton, 'save').click(); await waitIdle(byButton);
+        const sent = await calls(byKey), pressed = await calls(byButton);
+        check('DEL4 Save then sends just what the Delete zone button sends', sent.length === 2 && JSON.stringify(sent) === JSON.stringify(pressed), {sent, pressed});
+        await byKey.keyboard.press('Delete');
+        check('DEL5 with no zone selected Delete does nothing', (await calls(byKey)).length === 2, await calls(byKey));
+        noErrors('DEL6', byKey); noErrors('DEL7', byButton); await byKey.close(); await byButton.close();
+    },
+    async VIEW() { // F8: zoom, Fit and Done work while a save runs; zoom in and zoom out turn off at their limits
+        const page = await open('?latency=3000&tick=600000');
+        const view = () => page.evaluate(() => ({...document.querySelector('fp400-zone-card').view}));
+        await drag(page, [85, 265], [85, 365]); // Bed moves, so there is something to save
+        await page.locator('fp400-zone-card [data-target="1"]').click();
+        let s = await st(page);
+        check('VIEW1 a dot opens its panel', s.target === 1, s);
+        await btn(page, 'save').click();
+        s = await st(page);
+        check('VIEW2 the save is running', s.saving === true, s);
+        await btn(page, 'close-target').click();
+        s = await st(page);
+        check('VIEW3 Done closes the dot panel while saving', s.target === null && s.saving === true, s);
+        let before = await view(); await btn(page, 'zoom-in').click(); let after = await view();
+        check('VIEW4 zoom in works while saving', after.width < before.width && (await st(page)).saving, {before, after});
+        before = after; await btn(page, 'zoom-out').click(); after = await view();
+        check('VIEW5 zoom out works while saving', after.width > before.width && (await st(page)).saving, {before, after});
+        await btn(page, 'fit').click(); after = await view();
+        check('VIEW6 Fit works while saving', after.width < 800 && (after.x !== before.x || after.y !== before.y) && (await st(page)).saving, {before, after});
+        await waitIdle(page);
+        const sent = await calls(page);
+        check('VIEW7 the save itself is unchanged', sent.length === 1 && sent[0].entity_id === 'text.software_zone_2_config' && JSON.parse(sent[0].value).y_min === 310, sent);
+        let clicks = 0;
+        while (!(await btn(page, 'zoom-in').isDisabled()) && clicks < 30) { await btn(page, 'zoom-in').click(); clicks++; }
+        after = await view();
+        check('VIEW8 zoom in turns off once the view is as small as it gets', clicks < 30 && Math.min(after.width, after.height) === 180 && !(await btn(page, 'zoom-out').isDisabled()), {clicks, after});
+        check('VIEW9 the keyboard focus moves on to zoom out, so Enter keeps zooming', await focused(page) === 'button[action=zoom-out]', await focused(page));
+        await page.keyboard.press('Enter');
+        check('VIEW10 zoom in turns back on as the view grows', !(await btn(page, 'zoom-in').isDisabled()) && (await view()).width > after.width, await view());
+        const p = await screen(page, 0, 300); await page.mouse.move(p.x, p.y);
+        for (let i = 0; i < 40 && !(await btn(page, 'zoom-out').isDisabled()); i++) await page.mouse.wheel(0, 100);
+        check('VIEW11 zoom out turns off at the whole range, also when the wheel got it there', await btn(page, 'zoom-out').isDisabled() && !(await btn(page, 'zoom-in').isDisabled()), await view());
+        await page.mouse.wheel(0, -100);
+        check('VIEW12 and turns back on when the wheel zooms in', !(await btn(page, 'zoom-out').isDisabled()), await view());
+        noErrors('VIEW13', page); await page.close();
+    },
+    async FIT() { // F1: a room ringed by ignore spots: the first view and Fit frame the room, not the whole ring
+        const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+        page.errors = []; page.on('pageerror', e => page.errors.push(String(e)));
+        await page.goto(BASE + '?ring&latency=50');
+        await page.waitForFunction(() => { const c = document.querySelector('fp400-zone-card'); return c?.loaded?.size === 8 && c.firstFit; });
+        const view = () => page.evaluate(() => ({...document.querySelector('fp400-zone-card').view}));
+        const cells = await page.evaluate(() => document.querySelector('fp400-zone-card').shadowRoot.querySelectorAll('#areas rect.area-cell[data-type="interference"]').length);
+        check('FIT1 the ring of ignore spots is on the map', cells === 320 - 9 * 8, cells);
+        // Desk, Bed, both dots (x -160..180, y -19..320) and the sensor at 0,0 must show; cells only 0.5 m beyond them.
+        const holds = v => v.x <= -160 && v.x + v.width >= 180 && v.y <= -19 && v.y + v.height >= 320;
+        const first = await view();
+        check('FIT2 the first view frames the room, not the ring', holds(first) && first.width <= 620 && first.height <= 520, first);
+        await drag(page, [200, 350], [0, 250]); // pan away
+        const panned = await view();
+        await page.locator('fp400-zone-card [data-action="fit"]').click();
+        const fit = await view();
+        check('FIT3 Fit frames the room the same way', panned.x !== first.x && JSON.stringify(fit) === JSON.stringify(first), {panned, fit, first});
+        await page.locator('fp400-zone-card [data-action="fit"]').click();
+        const all = await view();
+        check('FIT4 a second Fit shows every ignore spot', all.width >= 800 && all.y + all.height >= 1000, all);
+        noErrors('FIT5', page); await page.close();
+        // The same ring painted by hand, as in the review: ignore spots everywhere but x -2..2.5 m, y 0..4 m.
+        const painted = await open('?latency=50');
+        await btn(painted, 'zoom-out').click(); // the whole range on screen
+        await btn(painted, 'areas').click();
+        await drag(painted, [-395, 5], [-205, 995]); await drag(painted, [255, 5], [395, 995]); await drag(painted, [-195, 405], [245, 995]);
+        await btn(painted, 'save').click(); await waitIdle(painted);
+        const saved = await painted.evaluate(() => document.querySelector('fp400-zone-card').shadowRoot.querySelectorAll('#areas rect.area-cell[data-type="interference"]:not(.gone)').length);
+        await btn(painted, 'fit').click();
+        const framed = await painted.evaluate(() => ({...document.querySelector('fp400-zone-card').view}));
+        check('FIT6 after painting and saving the ring, Fit frames the room', saved === 320 - 9 * 8 && holds(framed) && JSON.stringify(framed) === JSON.stringify(first), {saved, framed, first});
+        noErrors('FIT7', painted); await painted.close();
+    },
+    async FOCUS() { // F3: the keyboard focus survives panels drawn anew, and keys work when the card was used last
+        const page = await open('?latency=300&tick=600000');
+        const look = () => page.evaluate(() => { const c = document.querySelector('fp400-zone-card'); return {selected: c.selected, target: c.target, mode: c.mode, desk: c.drafts[1], bed: c.drafts[2]}; });
+        const start = await look();
+        await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click();
+        check('FOCUS1 a click on a zone row keeps the focus on that row after the list is drawn anew', await focused(page) === 'button[zone=1]', await focused(page));
+        await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+        let v = await look();
+        check('FOCUS2 the arrows then move the zone, again and again', v.desk.x_min === start.desk.x_min + 100 && await focused(page) === 'button[zone=1]', {v, focus: await focused(page)});
+        await page.locator('fp400-zone-card input[data-field="name"]').click();
+        await page.keyboard.press('End'); await page.keyboard.type(' 2'); await page.keyboard.press('Tab');
+        v = await look();
+        check('FOCUS3 Tab after typing a name moves on to the next field', v.desk.name === 'Desk 2' && await focused(page) === 'input[field=absence_timeout]', {v, focus: await focused(page)});
+        await page.keyboard.press('Shift+Tab');
+        check('FOCUS4 and Shift+Tab goes back to the name', await focused(page) === 'input[field=name]', await focused(page));
+        await btn(page, 'discard').click();
+        await btn(page, 'areas').click();
+        await typeBtn(page, 'entry_exit').click();
+        check('FOCUS5 a click on an area type keeps the focus on it after the panel is drawn anew', await focused(page) === 'button[action=area-type][type=entry_exit]', await focused(page));
+        await page.keyboard.press('Escape');
+        v = await look();
+        check('FOCUS6 so Esc reaches the card and leaves Areas', v.mode === 'select', v);
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        await setting(page, 'installation_height').fill('245'); await setting(page, 'installation_height').press('Enter');
+        await page.waitForFunction(() => Object.keys(document.querySelector('fp400-zone-card').busy).length === 0, null, {timeout: 10000});
+        check('FOCUS7 a setting being saved gets the focus back once it is on again', await focused(page) === 'input[setting=number.0x54ef440000000001_installation_height]', await focused(page));
+        await page.keyboard.press('Tab');
+        check('FOCUS8 and Tab moves on inside Settings', /^(input|select|button|summary)/.test(await focused(page)) && await focused(page) !== 'input[setting=number.0x54ef440000000001_installation_height]', await focused(page));
+        await page.locator('fp400-zone-card header [data-action="settings"]').click();
+        check('FOCUS9 closing Settings leaves the focus on its button', await focused(page) === 'button[action=settings]', await focused(page));
+        // Keys from the page when the card was used last: a click on a plain part of the card leaves the focus nowhere.
+        await clickAt(page, 85, 265); // Bed
+        await page.locator('fp400-zone-card h1').click();
+        check('FOCUS10 a click on the card title leaves the focus nowhere', await focused(page) === 'body', await focused(page));
+        const bed = (await look()).bed;
+        await page.keyboard.press('ArrowUp');
+        v = await look();
+        check('FOCUS11 the arrows still move the selected zone', v.bed.y_min === bed.y_min + 50, {bed, v});
+        await page.locator('fp400-zone-card [data-target="1"]').click();
+        await page.locator('fp400-zone-card h1').click();
+        await page.keyboard.press('Escape');
+        v = await look();
+        check('FOCUS12 and Esc still closes a dot panel', v.target === null, v);
+        await page.locator('.preview-note').click(); // something else on the page
+        const moved = (await look()).bed;
+        await page.keyboard.press('ArrowUp'); await page.keyboard.press('Delete');
+        v = await look();
+        check('FOCUS13 once the page was used elsewhere, keys leave the card alone', JSON.stringify(v.bed) === JSON.stringify(moved), {moved, v});
+        noErrors('FOCUS14', page); await page.close();
     },
 };
 
