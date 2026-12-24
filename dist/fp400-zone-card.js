@@ -1165,7 +1165,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(['fit','zoom-in','zoom-out','close-target'].includes(action)){
             if(action==='close-target')this.target=null;
             // Fit frames the room; pressed again straight away, it shows every ignore spot and doorway too.
-            else if(action==='fit'){const all=Boolean(this.fitted&&!this.fitted.all&&['x','y','width','height'].every(key=>this.fitted.view[key]===this.view[key]));this.fitted={view:this.fitMap(all),all};}
+            else if(action==='fit'){const all=Boolean(this.fitted&&!this.fitted.all&&['x','y','width','height'].every(key=>this.fitted.view[key]===this.view[key]));this.fitted={view:this.fitMap(all,false),all};}
             else this.zoomAt(action==='zoom-in'?.8:1.25);
             this.render();return;
         }
@@ -1193,23 +1193,26 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         else if(action==='delete'&&this.selected){if(this.native&&!this.nativeEditable(this.selected))return;if(this.mode==='native-paint')this.mode='select';this.mark(this.selected,null);if(this.dirty.has(this.selected))this.notice(tr('Zone marked for removal. Save to apply, or Discard to undo.'));else {this.selected=null;this.notice(tr('New zone removed.'));}}
         this.render();
     }
-    // The view around the room (or everything, see mapPoints).
-    fitMap(all=false){
+    // The view around the room (or everything, see mapPoints). The Fit button passes size=false, so it never resizes the map.
+    fitMap(all=false,size=true){
         const v=this.view=this.fitShape=fitView(this.mapPoints(all),this.rotation,this.limits);
-        this.mapHeight();
+        if(!all)this.roomShape=v;
+        if(size)this.mapHeight();
         return v;
     }
-    // On a phone the map gets as tall as the fitted view needs, up to 56% of the screen, so its spare height is not an empty
-    // band above the room. It is set when the map is fitted, and again when the map gets its width (Home Assistant often
-    // fits it before the card is on screen), but only while the view is still the fitted one: zoom and pan never make it jump.
+    // On a phone the map gets as tall as the fitted room needs, up to 56% of the screen, so its spare height is not an empty
+    // band above the room. It is set when the map is first fitted or turned, and again when the map gets a new width (Home
+    // Assistant often fits it before the card is on screen), but only while the view is still a fitted one: zoom and pan never
+    // make it jump. Fit keeps the height, so the button stays under the finger and the view fits inside it (R1).
     mapHeight(){
-        const v=this.fitShape,wrap=this.shadowRoot?.querySelector?.('.map-wrap'),w=this.svg?.getBoundingClientRect?.().width;
-        if(!v||this.view!==v||!wrap?.style||!(w>0)||!this.narrow())return;
+        const v=this.roomShape,wrap=this.shadowRoot?.querySelector?.('.map-wrap'),w=this.svg?.getBoundingClientRect?.().width;
+        if(!v||this.view!==this.fitShape||!wrap?.style||!(w>0)||!this.narrow())return;
         wrap.style.setProperty('--map-h',`${Math.round(clamp(w*v.height/v.width+(this.limits===CEILING_LIMITS?0:RULER_PAD)+MAP_TOP,300,.56*(globalThis.innerHeight||0)))}px`);
     }
     // Everything worth showing, in map coordinates. Outside-room cells are not part of the room, so they don't widen the view.
     // Ignore spots and doorways around a room can reach far past it, so they only count up to 0.5 m beyond the zones,
     // the dots and the sensor (S1); all of them do when asked (the second press of Fit) or when there is nothing else.
+    // The far wall counts up to 1 m past the zones, by its near edge only, so the end of the room shows (V1).
     mapPoints(all=false){
         const corners=(r,deg)=>[[r.x_min,r.y_min],[r.x_max,r.y_min],[r.x_max,r.y_max],[r.x_min,r.y_max]].map(([x,y])=>turn({x,y},deg-this.rotation));
         const core=[...Object.values(this.drafts).filter(z=>z&&z!=='unmanaged').flatMap(z=>this.native?[...maskBits(z.mask_hex)].flatMap(bit=>corners(cellOf(bit,this.gridY0),0)):corners(z,z.rotation??0)),
@@ -1219,7 +1222,9 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         if(all||!core.length)return [...core,...cells.flat()];
         const xs=core.map(p=>p.x),ys=core.map(p=>p.y),near={x_min:Math.min(...xs,0)-50,x_max:Math.max(...xs,0)+50,y_min:Math.min(...ys,0)-50,y_max:Math.max(...ys,0)+50};
         const touches=c=>Math.max(...c.map(p=>p.x))>near.x_min&&Math.min(...c.map(p=>p.x))<near.x_max&&Math.max(...c.map(p=>p.y))>near.y_min&&Math.min(...c.map(p=>p.y))<near.y_max;
-        return [...core,...cells.filter(touches).flat().map(p=>({x:clamp(p.x,near.x_min,near.x_max),y:clamp(p.y,near.y_min,near.y_max)}))];
+        const top=Math.max(...ys,0),left=Math.min(...xs,0),right=Math.max(...xs,0);
+        const wall=cells.filter(c=>Math.max(...c.map(p=>p.x))>left&&Math.min(...c.map(p=>p.x))<right).map(c=>Math.min(...c.map(p=>p.y))).filter(y=>y>=top&&y<top+100);
+        return [...core,...cells.filter(touches).flat().map(p=>({x:clamp(p.x,near.x_min,near.x_max),y:clamp(p.y,near.y_min,near.y_max)})),...wall.length?[{x:0,y:Math.min(...wall)}]:[]];
     }
     // An area drag as it will be saved: trimmed to the sensor grid on a straight map; on a turned map it must cover a cell.
     areaRect(r){

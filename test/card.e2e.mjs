@@ -2003,6 +2003,39 @@ const scenarios = {
             noErrors(`LOOKWALL3 ${what}`, page); await page.close();
         }
     },
+    async FITREPAIR() { // V1 R1: Fit shows a far wall 0.8 m past the zones; on a phone Fit never resizes the map under the finger
+        // The preview's own room: Bed ends at 3.2 m, the ring of ignore spots (the walls) starts at 4 m.
+        for (const [query, options, what] of [['?phone', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true}, '390 x 844'],
+            ['', {viewport: {width: 1440, height: 900}}, '1440 x 900'], ['?held', {viewport: {width: 1440, height: 900}}, '1440 x 900 with no dots'], ['?panel', {viewport: {width: 2276, height: 1300}}, '2276 x 1300']]) {
+            const page = await openFit(`${query}${query ? '&' : '?'}admin&ring&latency=50&tick=600000`, options);
+            const look = () => page.evaluate(() => {
+                const c = document.querySelector('fp400-zone-card'), r = c.shadowRoot, m = r.querySelector('svg.map').getScreenCTM(), tools = r.querySelector('.map-top').getBoundingClientRect();
+                return {view: {...c.view}, wall: m.f - m.d * 400, toolsBottom: tools.bottom, pastWall: (m.f - tools.bottom) / m.d - 400, ticks: [...r.querySelectorAll('#ruler-y .tick')].map(t => t.textContent)};
+            });
+            const first = await look();
+            if (options.hasTouch) await btn(page, 'fit').tap(); else await btn(page, 'fit').click();
+            await page.waitForTimeout(300);
+            const fit = await look();
+            for (const [v, when] of [[first, 'as it opens'], [fit, 'after Fit']])
+                check(`FITREPAIR1 (V1) ${what} ${when}: the far wall at 4 m, its tick and 30 cm of ignore spots past it show below the buttons`, v.wall - 9 >= v.toolsBottom && v.pastWall >= 30 && v.ticks.includes('4'), v);
+            noErrors(`FITREPAIR2 ${what}`, page); await page.close();
+        }
+        // The review's phone: Desk picked, three taps where Fit first was. Each press keeps the map's height, so each one
+        // lands on Fit (room, every ignore spot, room) and the picked zone stays.
+        const page = await openFit('?phone&mqtt&admin&ring&latency=50&tick=600000', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+        await page.locator('fp400-zone-card .zone-row').first().tap(); await page.waitForTimeout(200);
+        const look = () => page.evaluate(() => {
+            const c = document.querySelector('fp400-zone-card'), r = c.shadowRoot, f = r.querySelector('[data-action="fit"]').getBoundingClientRect();
+            return {map: r.querySelector('svg.map').getBoundingClientRect().height, fitTop: f.top, x: f.left + f.width / 2, y: f.top + f.height / 2, zones: r.querySelector('.zones-section').getBoundingClientRect().top, selected: c.selected, all: c.fitted?.all ?? null, top: c.view.y + c.view.height};
+        });
+        const start = await look(), taps = [];
+        for (let i = 0; i < 3; i++) { await page.touchscreen.tap(start.x, start.y); await page.waitForTimeout(300); taps.push(await look()); }
+        check('FITREPAIR3 (R1) three taps on Fit leave the map, the Fit button and the zone list where they were',
+            taps.every(t => t.map === start.map && t.fitTop === start.fitTop && t.zones === start.zones), {start, taps});
+        check('FITREPAIR4 (R1) every tap is a Fit: the room, then every ignore spot, then the room again, and Desk stays picked',
+            taps.every(t => t.selected === 1) && JSON.stringify(taps.map(t => t.all)) === '[false,true,false]' && taps[1].top >= 1000 && taps[2].top < 1000, {start, taps});
+        noErrors('FITREPAIR5', page); await page.close();
+    },
 };
 
 for (const [name, run] of Object.entries(scenarios)) {
