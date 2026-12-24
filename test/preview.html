@@ -2,7 +2,8 @@
 import '../dist/fp400-zone-card.js';
 // URL options: prefix=<device> · auto (find the device) · device=<name in the card config> · latency=<ms> · tick=<ms> · phone
 // noblocks (no area controls) · oldconv (the 0.1.0 converter: ignore spots only, no counts, no remove_target)
-// rotation=<deg> (map turned, converter 0.3) · offline (Zigbee2MQTT down: every entity unavailable)
+// rotation=<deg> (map turned, converter 0.3) · offline (Zigbee2MQTT down: every entity unavailable; window.__sim.online()
+// brings it back with the states it had)
 // registry (Home Assistant shares its entity registry) · renamed (zone 1's entity IDs renamed by HA, found via the registry)
 // held (no new positions; zones held by the sensor's own presence)
 // native (optional sensor-zone entities enabled) · native_delay=<ms> (new-zone finalization, default 20000)
@@ -15,9 +16,20 @@ import '../dist/fp400-zone-card.js';
 // other=<prefix> (a second FP400, paired first, with the zone "Other desk") · other_base=<topic> (it is on another Zigbee2MQTT)
 // off=<n,n> (these software zone configurations are turned off in Home Assistant) · nopeople (no people_only: converter 0.6)
 // window.__sim.turnOn(n) turns software zone n's configuration on again
+// ring (ignore spots on every cell but x -2..2.5 m, y 0..4 m, as on the real room of the 2026-12-24 review)
+// panel (Home Assistant's panel view next to its sidebar: a 256 px sidebar, a 56 px top bar, and under it the view as Home
+// Assistant lays it out: a flex row at least as tall as the rest of the window that grows with what is in it, a flex column
+// in that, and hui-panel-view (here main) as tall as the column, setting its variables on the card)
+// width=<px> (the card in a dashboard column that wide)
 const params=new URLSearchParams(location.search),old=params.has('oldconv'),mqtt=params.has('mqtt');
 const device=params.get('prefix')??'0x54ef440000000001',card=document.querySelector('fp400-zone-card'),states={};
 if(params.has('phone'))document.querySelector('main').className='phone';
+if(params.has('panel')){
+    const style=document.createElement('style'),main=document.querySelector('main'),view=document.createElement('div');
+    style.textContent='body{padding:0 0 0 256px}.preview-note{box-sizing:border-box;height:56px;max-width:none;margin:0}.ha-view{display:flex;min-height:calc(100vh - 56px)}.ha-view>div{display:flex;flex-direction:column;flex:1 1 100%;min-width:0}main{display:block;height:100%;--restore-card-border-radius:12px;--ha-card-border-radius:0;--ha-card-border-width:0}';
+    document.head.append(style);view.className='ha-view';view.innerHTML='<div></div>';main.replaceWith(view);view.firstChild.append(main);
+}
+if(params.has('width'))Object.assign(document.querySelector('main').style,{maxWidth:`${Number(params.get('width'))}px`,margin:'auto'});
 // Entity IDs, and the Zigbee2MQTT key behind each one (what the registry's unique ID says).
 const idOf={},keyOf={},ieee='0x54ef440000000001',base=params.get('base')??'zigbee2mqtt',other=params.get('other');
 if(params.has('renamed'))for(const [d,k,n] of [['text','software_zone_1_config','kitchen_zone_configuration'],['binary_sensor','software_zone_1_occupancy','kitchen_occupancy'],['binary_sensor','software_zone_1_available','kitchen_tracking_available'],['sensor','software_zone_1_count','kitchen_people'],['sensor','software_zone_1_activity','kitchen_activity']])idOf[`${d}.${k}`]=`${d}.kitchen_fp400_${n}`;
@@ -59,6 +71,8 @@ if(!params.has('nosettings')){
 // and Home Assistant's service call returns before that work finishes.
 const AREAS=['interference','entry_exit','edge'],types=params.has('noblocks')?[]:old?['interference']:AREAS;
 const masks=Object.fromEntries(AREAS.map(t=>[t,new Uint8Array(40)]));
+// Column c holds x (7-c)*50..(8-c)*50, so the room left free is columns 3..11 of rows 0..7.
+if(params.has('ring'))for(let bit=0;bit<320;bit++){const row=bit>>4,col=bit%16;if(row>7||col<3||col>11)masks.interference[bit>>3]|=0x80>>(bit%8);}
 const sim=window.__sim={latency:Number(params.get('latency')??400),fail:false,keepTargets:false,nativeFail:'',nativeDelay:Number(params.get('native_delay')??20000),calls:[],shapes:[],ws:[],topics:[],
     targets:[{id:1,x:-25,y:82,moving:true,type:'person'},{id:4,x:-160,y:260,moving:false,type:'pet'}]};
 const maskHex=t=>[...masks[t]].map(b=>b.toString(16).padStart(2,'0')).join('');
@@ -125,7 +139,8 @@ const hass={states,user:{is_admin:params.has('admin')||mqtt},callService:async(d
     }}
     else later(()=>{states[id]={state:data.value,attributes:{}};});
 }};
-if(params.has('offline'))for(const id of Object.keys(states))states[id]={state:'unavailable',attributes:states[id].attributes};
+sim.offline=params.has('offline');const online=sim.offline?Object.fromEntries(Object.entries(states).map(([id,s])=>[id,{...s}])):{};
+if(sim.offline)for(const id of Object.keys(states))states[id]={state:'unavailable',attributes:states[id].attributes};
 // The second FP400 (0x...02): its zone configurations and a switch. Zone 1 is "Other desk".
 const otherIds=[];
 if(other)for(let i=1;i<=8;i++){const id=`text.${other}_software_zone_${i}_config`;otherIds.push(id);keyOf[id]=`software_zone_${i}_config`;states[id]={state:i===1?JSON.stringify({name:'Other desk',x_min:150,x_max:300,y_min:400,y_max:550,absence_timeout:3}):'clear',attributes:{}};}
@@ -147,6 +162,7 @@ if(params.has('registry')||params.has('renamed')||params.has('renamedsettings'))
 }
 // Turn a software zone configuration back on in Home Assistant (or let it arrive late, as discovery does).
 sim.turnOn=n=>{const id=`text.${device}_software_zone_${n}_config`;off.delete(id);states[id]={state:'clear',attributes:{}};if(hass.entities)hass.entities={...hass.entities,[id]:{entity_id:id,platform:'mqtt',device_id:'fp400'}};card.hass={...hass};};
+sim.online=()=>{for(const [id,s] of Object.entries(online))if(id in states)states[id]=s;sim.offline=false;update();};
 sim.friendly=key=>{const id=Object.keys(keyOf).find(id=>keyOf[id]===key);return `FP400 ${names[id]??(key[0].toUpperCase()+key.slice(1)).replaceAll('_',' ')}`;};
 if(params.has('held')){set('sensor','tracking_status','held');set('binary_sensor','software_zone_1_available','on');}
 // Live MQTT, like the converter's device topic: each frame has the dots, and with People only on the ones that are not people are ignored.
@@ -157,6 +173,6 @@ sim.sendTargets=()=>{
 };
 if(params.has('lang'))hass.locale={language:params.get('lang')};
 card.setConfig(params.has('auto')?{}:{device:params.get('device')??device});
-function update(){if(params.has('offline'))set('sensor','tracking_last_update','unavailable');else if(!mqtt)set('sensor','tracking_last_update',params.has('held')?'2026-10-04T10:00:00.000Z':new Date().toISOString());card.hass={...hass};if(mqtt)sim.sendTargets();}
+function update(){if(sim.offline)set('sensor','tracking_last_update','unavailable');else if(!mqtt)set('sensor','tracking_last_update',params.has('held')?'2026-10-04T10:00:00.000Z':new Date().toISOString());card.hass={...hass};if(mqtt)sim.sendTargets();}
 update();setInterval(update,Number(params.get('tick')??3000));
 </script></body></html>
