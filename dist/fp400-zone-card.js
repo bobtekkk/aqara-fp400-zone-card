@@ -1,5 +1,5 @@
 /* Aqara FP400 zone card for Home Assistant + Zigbee2MQTT. https://github.com/bobtekkk/aqara-fp400-zone-card (MIT License) */
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const COLORS = ['#67e4b8','#9fa9ff','#f9bf73','#f28fad','#68cce8','#d6a0ef','#bddb79','#ff9d7a'];
 const LIMITS = {x_min:-400,x_max:400,y_min:-50,y_max:1000};
 // On the ceiling the sensor also sees behind itself (Aqara: about 5 × 6 m below it at 3 m), so the map goes all around it.
@@ -51,7 +51,7 @@ const ENTITY_NAMES = [['binary_sensor','occupancy','occupancy','occupancy'],['bi
 // A new zone's name until it is given one, in the card's language (F18): "Zone 3", "Zona 3".
 const defaultName = id => tr('Zone {id}',{id});
 // That name in English and in every language the card has, so a zone drawn in any of them still counts as unnamed.
-export const defaultNames = id => ['Zone {id}',...Object.values(TRANSLATIONS).map(lines=>lines['Zone {id}'])].filter(Boolean).map(line=>line.replace('{id}',id));
+export const defaultNames = id => [...new Set(['Zone {id}',...Object.values(TRANSLATIONS).map(lines=>lines['Zone {id}'])].filter(Boolean))].map(line=>line.replace('{id}',id));
 const escapeHTML = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone = value => value == null ? null : typeof value==='string' ? value : {...value};
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));

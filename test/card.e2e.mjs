@@ -1207,6 +1207,34 @@ const scenarios = {
         check('LANG11 a language the card does not have shows English', await other.locator('fp400-zone-card h1').textContent() === 'Room zones');
         noErrors('LANG12', other); await other.close();
     },
+    async FRENCH() { // PR #35: a French profile gets the card in French, and the longer French words fit on a desktop and a phone
+        const overflow = page => page.evaluate(() => {
+            const r = document.querySelector('fp400-zone-card').shadowRoot, out = [];
+            for (const el of r.querySelectorAll('button, label, h1, h2, h3, small, .toggle-label, .zone-row strong, .zone-row span, .bar span, .legend, select')) {
+                if (!el.getClientRects().length || !el.textContent.trim()) continue;
+                if (el.scrollWidth > el.clientWidth + 1) out.push(el.textContent.trim().slice(0, 60));
+            }
+            const tools = [...r.querySelectorAll('.map-tools button, .map-tools .snap-wrap')].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect()), map = r.querySelector('svg.map')?.getBoundingClientRect();
+            tools.forEach((a, i) => { if (map && (a.left < map.left - 1 || a.right > map.right + 1)) out.push('a map button sticks out of the map'); tools.slice(i + 1).forEach(b => { if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push('two map buttons overlap'); }); });
+            const sb = r.querySelector('.sidebar');
+            if (sb && sb.scrollWidth > sb.clientWidth + 1) out.push('side panel scrolls sideways');
+            return out;
+        });
+        for (const [name, query, viewport] of [['desktop', '?panel&mqtt&admin&tick=600000&lang=fr-FR', {width: 2276, height: 1300}], ['laptop', '?mqtt&admin&tick=600000&lang=fr', {width: 1280, height: 900}], ['phone', '?phone&mqtt&admin&tick=600000&lang=fr', {width: 390, height: 844}]]) {
+            const page = await open(query, {viewport});
+            const s = await st(page), title = await page.locator('fp400-zone-card h1').textContent();
+            check(`FRENCH ${name}: the card is in French`, title === 'Zones de la pièce' && s.saveLabel === 'Enregistrer les zones' && s.drawLabel === 'Dessiner une zone', {title, s});
+            const seen = {zones: await overflow(page)};
+            await page.locator('fp400-zone-card .zone-row[data-zone="1"]').click(); await page.waitForTimeout(200);
+            seen.zone = await overflow(page);
+            await page.keyboard.press('Escape');
+            if (name === 'phone') await btn(page, 'more').click().catch(() => {});
+            await btn(page, 'settings').first().click(); await page.waitForTimeout(300);
+            seen.settings = await overflow(page);
+            check(`FRENCH ${name}: no French word is cut off or pushes the side panel sideways`, Object.values(seen).every(list => !list.length), seen);
+            noErrors(`FRENCH ${name}`, page); await page.close();
+        }
+    },
     async F11() { // review 2026-12-24 F11 + F8: Learn needs two deliberate presses, says when it is learning, and tidies up
         const page = await open('?mqtt&admin&latency=300');
         await page.locator('fp400-zone-card header [data-action="settings"]').click();
