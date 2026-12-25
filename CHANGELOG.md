@@ -3,9 +3,21 @@
 All notable changes to this project are listed here, newest first.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-To update, get the new card through HACS and copy the new `z2m/aqara-fp400.mjs` into Zigbee2MQTT, then restart Zigbee2MQTT.
+To update, get the new card through the Marketplace and copy the new `z2m/aqara-fp400.mjs` into Zigbee2MQTT, then restart Zigbee2MQTT.
 
 ## [Unreleased]
+
+## [0.9.1] - 2026-12-25
+
+Only the card changed. The converter is the one from 0.9.0 with a new version number, so you can skip copying it.
+
+### Added
+
+- **The card speaks French.** A Home Assistant profile set to French now gets the whole card in French. Thanks to [@Adrien40](https://github.com/Adrien40) for the translation ([#35](https://github.com/bobtekkk/aqara-fp400-zone-card/pull/35)).
+
+### Changed
+
+- **The README says Marketplace**, the name Home Assistant uses since 2026.11, and its install button opens the card in the Marketplace.
 
 ## [0.9.0] - 2026-12-24
 
@@ -276,7 +288,8 @@ Thanks to [@Mattieug](https://github.com/Mattieug) for #10 to #15.
 - Interference blocks, written to the sensor's own interference area.
 - Zigbee2MQTT converter (`z2m/aqara-fp400.mjs`): software zones, interference blocks, position tracking and the sensor's settings.
 
-[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.4...v0.8.0
 [0.7.4]: https://github.com/bobtekkk/aqara-fp400-zone-card/compare/v0.7.3...v0.7.4

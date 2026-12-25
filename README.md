@@ -1,6 +1,6 @@
 # Aqara FP400 Zone Card
 
-[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://hacs.xyz)
+[![Marketplace](https://img.shields.io/badge/Marketplace-Default-41BDF5.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=bobtekkk&repository=aqara-fp400-zone-card&category=plugin)
 [![Validate](https://github.com/bobtekkk/aqara-fp400-zone-card/actions/workflows/validate.yml/badge.svg)](https://github.com/bobtekkk/aqara-fp400-zone-card/actions/workflows/validate.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/bobtekkk)
@@ -30,13 +30,13 @@ Draw presence zones, doorways and "ghost" spots for the **Aqara FP400** spatial 
 
 | Part | What it does | How you install it |
 |---|---|---|
-| `z2m/aqara-fp400.mjs` | Zigbee2MQTT converter: runs software zones from positions, writes native zones, areas and settings, and receives sensor reports | Copy one file (HACS cannot install Zigbee2MQTT converters) |
-| `fp400-zone-card.js` | The dashboard editor | HACS |
+| `z2m/aqara-fp400.mjs` | Zigbee2MQTT converter: runs software zones from positions, writes native zones, areas and settings, and receives sensor reports | Copy one file (the Marketplace cannot install Zigbee2MQTT converters) |
+| `fp400-zone-card.js` | The dashboard editor | Marketplace |
 
 ## Requirements
 
 - An Aqara FP400 paired to **Zigbee2MQTT 2.x** (tested with 2.14.1) through your existing Zigbee coordinator. No Thread or Matter hardware.
-- Home Assistant with the MQTT integration and [HACS](https://hacs.xyz)
+- Home Assistant with the MQTT integration and the Marketplace (called HACS before Home Assistant 2026.11)
 
 ## Install
 
@@ -52,17 +52,17 @@ Use only one FP400 converter at a time. If Zigbee2MQTT later supports the FP400 
 
 **Updating:** replace the file with the new version and restart Zigbee2MQTT. The card tells you when a feature needs the newer converter.
 
-### 2. Card (HACS)
+### 2. Card (Marketplace)
 
-1. In HACS, search for **Aqara FP400 Zone Card** and download it, or open it directly:
+1. In the Marketplace, search for **Aqara FP400 Zone Card** and download it, or open it directly:
 
-   [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bobtekkk&repository=aqara-fp400-zone-card&category=plugin)
+   [![Open in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=bobtekkk&repository=aqara-fp400-zone-card&category=plugin)
 2. Reload your browser.
 
-If HACS doesn't find it, add it as a custom repository first: ⋮ menu → **Custom repositories**, `https://github.com/bobtekkk/aqara-fp400-zone-card`, type **Dashboard**.
+If the Marketplace doesn't find it, add it as a custom repository first: open [**Custom repositories**](https://my.home-assistant.io/redirect/marketplace_repositories/), add `https://github.com/bobtekkk/aqara-fp400-zone-card`, type **Dashboard**.
 
 <details>
-<summary>Without HACS</summary>
+<summary>Without the Marketplace</summary>
 
 Copy `dist/fp400-zone-card.js` to `/config/www/`, then add `/local/fp400-zone-card.js` as a **JavaScript module** under Settings → Dashboards → ⋮ → Resources.
 </details>
@@ -204,7 +204,7 @@ If you turn on **Home Assistant experimental event entities** in Zigbee2MQTT's s
 
 ## Languages
 
-The card follows the language of your Home Assistant profile. It speaks English and Italian. Any other language shows in English until someone translates it.
+The card follows the language of your Home Assistant profile. It speaks English, Italian and French. Any other language shows in English until someone translates it.
 
 Adding a language takes one block of text. In `dist/fp400-zone-card.js`, find `TRANSLATIONS` near the end of the file. Copy the `it` block and name the copy with Home Assistant's language code (for example `fr` or `pt-BR`). Then translate the right-hand side of each line. Keep the `{name}` parts and any `<b>` or `<br>` exactly as they are. A line you skip shows in English. `npm test` checks your lines and lists the ones still missing, and `test/preview.html?lang=fr` shows the card in your language. Then open a pull request.
 
@@ -232,7 +232,7 @@ The names the card gives your zone entities, like "Desk occupancy", stay in Engl
 
 ## Changelog
 
-What changed in each version is in [CHANGELOG.md](CHANGELOG.md). The same notes are on the [Releases](https://github.com/bobtekkk/aqara-fp400-zone-card/releases) page, and HACS shows them when an update is available.
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md). The same notes are on the [Releases](https://github.com/bobtekkk/aqara-fp400-zone-card/releases) page, and the Marketplace shows them when an update is available.
 
 ## Development
 
