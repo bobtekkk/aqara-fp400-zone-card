@@ -696,6 +696,10 @@ ha-card.light .lg-dot{background:var(--ink);box-shadow:0 0 0 2px #fff,0 0 0 3px 
   .map-tools.mode-areas .btn[data-action=draw],.map-tools.mode-draw .btn[data-action=areas]{padding:0 10px}
   .map-tools.mode-areas .btn[data-action=draw] span,.map-tools.mode-draw .btn[data-action=areas] span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 }
+/* Longer words (French) or a wider font can still overflow a small map. renderButtons measures the row, and fold-1
+   folds the tool that is not on to its icon; fold-2 folds both. The words stay for screen readers. */
+.map-tools.fold-1:not(.mode-areas) .btn[data-action=areas],.map-tools.fold-1.mode-areas .btn[data-action=draw],.map-tools.fold-2 .btn[data-action=draw],.map-tools.fold-2 .btn[data-action=areas]{padding:0 10px}
+.map-tools.fold-1:not(.mode-areas) .btn[data-action=areas] span,.map-tools.fold-1.mode-areas .btn[data-action=draw] span,.map-tools.fold-2 .btn[data-action=draw] span,.map-tools.fold-2 .btn[data-action=areas] span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* A panel view gives the card the whole page: it fills it, and the view's own setting draws it without a frame. The view
    grows with what is in it, so the card is also never taller than the window under Home Assistant's top bar: else open
    Settings would make it taller, and the page with it. */
@@ -1038,7 +1042,8 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.svg.addEventListener('pointerover',e=>{if(e.pointerType==='pen')this.usePen(true);});
         this.svg.addEventListener('focus',()=>{if(Date.now()-(this.pointerAt??0)>300)this.svg.classList.remove('by-pointer');});
         // Labels, handles and dots are sized in screen pixels, so a new size redraws the map, not just the rulers.
-        if(globalThis.ResizeObserver)(this.resizeObs??=new ResizeObserver(entries=>{const r=entries.at(-1)?.contentRect,wider=r&&(r.width!==this.svgSize?.w||!this.shadowRoot.querySelector('.map-wrap')?.style.getPropertyValue('--map-h'));if(r)this.svgSize={w:r.width,h:r.height};if(wider)this.mapHeight();this.renderMap();this.renderLive();})).observe(this.svg);
+        if(globalThis.ResizeObserver)(this.resizeObs??=new ResizeObserver(entries=>{const r=entries.at(-1)?.contentRect,wider=r&&(r.width!==this.svgSize?.w||!this.shadowRoot.querySelector('.map-wrap')?.style.getPropertyValue('--map-h'));if(r)this.svgSize={w:r.width,h:r.height};if(wider)this.mapHeight();this.renderMap();this.renderLive();this.fitTools(true);})).observe(this.svg);
+        globalThis.document?.fonts?.ready?.then(()=>this.fitTools(true));
         // The Live pill tells why positions are missing on a tap too, as a hover tooltip never shows on touch (F16). Another
         // tap, a tap anywhere else or Esc closes it.
         const live=this.shadowRoot.querySelector('#live');this.liveOpen=false;
@@ -1926,6 +1931,18 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         this.notice(tr('Marked 1 × 1 m around target {n} to ignore. Save to apply, or click the dashed square to undo.',{n:this.target+1}));
         this.areaType='interference';this.areaTool='add';this.mode='areas';this.target=null;
     }
+    // The map buttons stay on one row inside the map: when the words don't fit, first the tool that is not on, then both,
+    // show only their icon. Measured, so it works for every language and font. It only measures again when the row or the
+    // map width changed, so a sensor update doesn't cost a layout.
+    fitTools(force){
+        const tools=this.shadowRoot?.querySelector('.map-tools');if(!tools)return;
+        const key=[tools.textContent,tools.className.replace(/ ?fold-\d/g,''),this.svgSize?.w].join('|');
+        if(!force&&key===this.toolsKey)return;
+        this.toolsKey=key;
+        tools.classList.remove('fold-1','fold-2');
+        if(tools.classList.contains('more-open')||!tools.clientWidth)return;
+        for(const fold of ['fold-1','fold-2']){if(tools.scrollWidth<=tools.clientWidth+1)return;tools.classList.remove('fold-1');tools.classList.add(fold);}
+    }
     renderButtons(){
         const areaChanges=this.pendingAreas.length>0||this.pendingClears.size>0;
         const hasChanges=this.dirty.size>0||areaChanges;
@@ -1967,6 +1984,7 @@ export class FP400ZoneCard extends (globalThis.HTMLElement ?? class {}) {
         empty.hidden=!(this.mode==='select'&&this.target===null&&!drawBtn.disabled&&this.zonesKnown&&!Object.values(this.drafts).some(Boolean));
         // The big Draw zone in an empty room is the only one on show.
         drawBtn.hidden=!empty.hidden&&this.mode==='select';
+        this.fitTools();
         const legend=root.querySelector('#legend'),legendBtn=root.querySelector('[data-action="legend"]');
         legend.hidden=!this.legendOpen;legendBtn.classList.toggle('active',Boolean(this.legendOpen));legendBtn.setAttribute('aria-expanded',String(Boolean(this.legendOpen)));
         root.querySelector('header [data-action="settings"]').classList.toggle('active',this.panel==='settings');

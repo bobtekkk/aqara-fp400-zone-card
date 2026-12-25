@@ -19,6 +19,10 @@ Only the card changed. The converter is the one from 0.9.0 with a new version nu
 
 - **The README says Marketplace**, the name Home Assistant uses since 2026.11, and its install button opens the card in the Marketplace.
 
+### Fixed
+
+- **On a small phone the map buttons stay inside the map.** When their words don't fit, as with French on most phones or any language on a very small one, **Areas** and then **Draw zone** show only their icon.
+
 ## [0.9.0] - 2026-12-24
 
 Only the card changed. The converter is the one from 0.8.0 with a new version number, so you can skip copying it.

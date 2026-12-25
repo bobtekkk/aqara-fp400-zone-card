@@ -1235,6 +1235,30 @@ const scenarios = {
             noErrors(`FRENCH ${name}`, page); await page.close();
         }
     },
+    async TOOLSFIT() { // the map buttons stay inside the map on small phones in every language: words that do not fit fold to their icon
+        const look = page => page.evaluate(() => {
+            const r = document.querySelector('fp400-zone-card').shadowRoot, map = r.querySelector('svg.map').getBoundingClientRect(), tools = r.querySelector('.map-tools');
+            const shown = [...tools.children].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect());
+            const words = a => { const sp = r.querySelector(`[data-action="${a}"] span`); return sp && sp.getBoundingClientRect().width > 2; };
+            return {inside: shown.every(b => b.left >= map.left - 1 && b.right <= map.right + 1), draw: words('draw'), areas: words('areas'),
+                names: ['draw', 'areas'].map(a => r.querySelector(`[data-action="${a}"] span`).textContent.trim()).every(Boolean)};
+        });
+        for (const lang of ['en', 'it', 'fr']) for (const width of [320, 360, 390]) {
+            const page = await open(`?phone&mqtt&admin&tick=600000&lang=${lang}`, {viewport: {width, height: 800}});
+            let v = await look(page);
+            check(`TOOLSFIT ${lang} ${width} px: the map buttons are inside the map, and both keep their words for screen readers`, v.inside && v.names, v);
+            if (width === 390 && lang !== 'fr') check(`TOOLSFIT ${lang} ${width} px: on a normal phone both buttons keep their words`, v.draw && v.areas, v);
+            if (width >= 360) check(`TOOLSFIT ${lang} ${width} px: Draw zone keeps its words`, v.draw, v);
+            await btn(page, 'draw').click(); v = await look(page);
+            check(`TOOLSFIT ${lang} ${width} px: while drawing, the buttons still fit`, v.inside, v);
+            await btn(page, 'draw').click(); await btn(page, 'areas').click(); v = await look(page);
+            check(`TOOLSFIT ${lang} ${width} px: in Areas, the buttons still fit`, v.inside, v);
+            noErrors(`TOOLSFIT ${lang} ${width}`, page); await page.close();
+        }
+        const wide = await open('?mqtt&admin&tick=600000&lang=fr', {viewport: {width: 1280, height: 900}}), v = await look(wide);
+        check('TOOLSFIT on a laptop the French buttons keep their words', v.inside && v.draw && v.areas, v);
+        noErrors('TOOLSFIT laptop', wide); await wide.close();
+    },
     async F11() { // review 2026-12-24 F11 + F8: Learn needs two deliberate presses, says when it is learning, and tidies up
         const page = await open('?mqtt&admin&latency=300');
         await page.locator('fp400-zone-card header [data-action="settings"]').click();
